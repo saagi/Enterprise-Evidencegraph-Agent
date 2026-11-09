@@ -5,6 +5,40 @@
 Production-oriented enterprise investigation agent using
 Jira and GitHub evidence.
 
+## Primary Delivery Intent
+
+Build a simple, understandable, end-to-end system before expanding its
+capabilities or hardening individual subsystems.
+
+1. Prioritize a working horizontal implementation from source ingestion
+   through persistence, retrieval, evidence-grounded answers, API access,
+   and deployment. Start with one representative Jira/GitHub investigation
+   scenario and the smallest useful scope.
+2. Complete and demonstrate that deployed flow before adding advanced
+   scenarios, extensive edge-case handling, performance optimizations,
+   durable caches, retry frameworks, or recovery orchestration.
+3. Keep the initial structure simple and modular: focused modules, clear
+   responsibilities, and direct interfaces. Introduce additional layers,
+   services, abstractions, or intermediate models only when a concrete
+   requirement justifies them.
+4. Prefer connecting existing components over building another isolated
+   subsystem. Choose the next task by asking: what is the smallest change
+   that moves the working end-to-end flow closer to deployment?
+5. Preserve essential correctness, provenance, secret handling, and data
+   integrity from the start. Use focused tests and smoke checks for the
+   current flow; expand coverage as scenarios and complexity grow.
+6. Keep design documentation proportional to the decision. Record material
+   decisions and milestone changes without turning routine implementation
+   details into separate design exercises.
+7. Report progress through demonstrated end-to-end milestones, remaining
+   gaps, and the next blocker. Avoid unsupported completion percentages.
+
+This intent governs implementation order and complexity. The full V1 scope
+remains the destination, not a prerequisite for the first working deployment.
+Existing architectural constraints and explicit file-by-file approval
+requirements still apply. Keep the complete initial flow easy to explain
+and understand before extending it.
+
 ## Tech Stack
 - Python 3.12
 - Pydantic and SQLAlchemy
@@ -58,6 +92,6 @@ Jira and GitHub evidence.
 
 ## Collaboration Style
 - Explain the approach before major changes.
-- Prefer incremental, test-driven development.
+- Prefer small implementation increments with focused validation.
 - Ask for approval before architectural changes.
 - Report modified files and test results.

@@ -69,6 +69,16 @@ class GraphRepository(Protocol):
         ...
 
 
+class EmbeddingGateway(Protocol):
+    """Provider-independent contract for document and query embeddings."""
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        ...
+
+    def embed_query(self, text: str) -> list[float]:
+        ...
+
+
 class VectorSearchResult(Protocol):
     """Minimum contract expected from a vector-search result."""
 

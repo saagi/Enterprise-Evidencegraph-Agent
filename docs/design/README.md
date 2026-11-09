@@ -8,7 +8,7 @@ remains authoritative for actual behavior.
 
 | Area | Record | Status |
 | --- | --- | --- |
-| Embeddings and vector indexing | [Embedding layer](EMBEDDING_LAYER.md) | First adapter/tokenizer increment implemented; live compatibility and indexing pipeline pending |
+| Embeddings and vector indexing | [Embedding layer](EMBEDDING_LAYER.md) | Local BGE-small agreed (2026-11-09); BGE adapter, verification, and indexing pending. Earlier Cohere increment remains implemented. |
 | Graph persistence and recovery | [Graph persistence](../GRAPH_PERSISTENCE.md) | Implemented; operational behavior and limitations documented |
 
 ## Maintenance rules

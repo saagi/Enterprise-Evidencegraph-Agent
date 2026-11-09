@@ -2,28 +2,34 @@
 
 | Record field | Value |
 | --- | --- |
-| Status | Implementation started: configuration, embedding adapter, local tokenizer loader, and explicit compatibility probe |
-| Last updated | 2026-10-24 |
-| Pending verification | Model access and matching local tokenizer |
+| Status | BGE-small adapter and readiness command implemented; real CPU inference and offline cache loading verified. Indexing and deployment pending. |
+| Last updated | 2026-11-09 |
+| Pending verification | Retrieval quality, comprehensive tokenizer/chunking cases, CPU latency/memory benchmarks, and container packaging |
 
-These decisions were agreed in discussion. Model access and matching local
-tokenizer availability are still unverified. No model/provider substitution is
-authorized by this document. PostgreSQL remains authoritative; Qdrant is a
-derived retrieval index.
+On 2026-11-09 the user selected `BAAI/bge-small-en-v1.5`, superseding the
+earlier Cohere choice. This update records the agreed design; it does not
+implement the switch. No further model substitution or silent fallback is
+approved. PostgreSQL remains authoritative; Qdrant is a derived retrieval index.
 
 ## Scope and existing code
 
 The repository already persists canonical artifacts and evidence in PostgreSQL.
 Chunk storage, Qdrant storage, and the indexing workflow are not implemented.
-The first increment adds configuration, a separately testable Cohere adapter,
-local tokenizer loading, and an explicit compatibility probe. Live model access
-and the matching tokenizer are not verified by mocked tests.
+The first increment implemented Cohere configuration, a separately testable
+Cohere adapter, local tokenizer loading, and an explicit compatibility probe.
+The Cohere adapter remains as historical code. The compatibility command now
+checks BGE using the configured pinned revision. BGEEmbeddingGateway is implemented in
+`app/models/bge_embeddings.py`, with 15 mocked cases in
+`tests/unit/models/test_bge_embeddings.py`. Sentence Transformers is declared
+in pyproject.toml. Dependency installation and real model loading are verified;
+the attempted manifest-based reinstall was blocked by network permissions.
+Container packaging remains pending.
 
 The existing `VectorStore` protocol in `app/domain/interfaces.py` combines text
 input and vector-storage behavior. It has no explicit chunk upsert/deletion or
-embedding-cache contract. Separating these responsibilities is part of the
-implementation plan; the final interfaces and SQL fields are not implemented
-or finalized here.
+embedding-cache contract. A separate EmbeddingGateway protocol now defines
+document/query embedding methods. Vector-storage contracts and SQL fields
+remain unfinished.
 
 Live Jira/GitHub fetching, the daily schedule, keyword search, reranking, and
 the LangGraph investigation agent remain separate work.
@@ -42,6 +48,11 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
+| Module boundary | One chunking module accepts canonical artifacts and their evidence and returns provenance-bearing chunks. Source-section extraction stays in private helpers inside that module; no separate section-reader module, public extraction API, or SourceSection model is required. |
+| Initial section mapping | Extract Jira description and each comment body as separate sections; extract GitHub PR body as a section. Use the artifact title in the D04 prefix. For evidence, chunk its content with the source/title/evidence-type prefix. Do not invent GitHub comments or file diffs that the current connector does not provide. |
+| Input handling | Skip absent, null, or whitespace-only optional text. Preserve original passage text. Reject non-text section values rather than stringifying structured payloads; rich-text conversion requires a separate implementation. Reject sources outside Jira/GitHub. |
+| Evidence ownership | Require evidence to identify its owning artifact through location.artifact_id, matching the supplied artifact and source. Missing or conflicting ownership must produce an explicit error rather than guessed provenance. |
+| Verification | Check source boundaries, token limits, original-text preservation, and evidence ownership through the chunker's public API. Use focused correctness tests alongside implementation; do not require a separate section-extraction test layer before completing the working flow. |
 | Status | Agreed design; not implemented |
 | Decision | Split artifacts by source structure first, such as descriptions and individual Jira comments. Split oversized sections at paragraph/sentence boundaries, falling back to token boundaries when necessary. Keep short evidence whole and split oversized evidence. Do not overlap unrelated sections/comments. |
 | Rationale | Preserve meaningful source boundaries while bounding input size. |
@@ -53,7 +64,7 @@ the LangGraph investigation agent remain separate work.
 | Field | Details |
 | --- | --- |
 | Status | Agreed design; not implemented |
-| Decision | Each embedding input is at most 512 tokens, including its context prefix. Target 64 tokens of passage overlap between adjacent chunks within a section; the prefix is not part of overlap. Short standalone sections need no overlap. |
+| Decision | Each fully encoded embedding input is at most 512 tokens using the selected BGE tokenizer, including its context prefix, any model instruction, and tokenizer-added special tokens. Split oversized input before encoding; do not silently truncate. Target 64 tokens of passage overlap between adjacent chunks within a section; the prefix is not part of overlap. Short standalone sections need no overlap. |
 | Rationale | An explicit starting budget balances local context and focused retrieval. This is an evaluation baseline, not a proven optimum. |
 | Alternatives | Smaller windows provide narrower results; larger windows retain more context but may combine several claims. |
 | Tradeoffs | Overlap increases embedding work and duplicate matches. Edits can shift later boundaries. A long prefix reduces the passage budget and needs a deterministic bounding policy. Output vector dimensions do not determine the input token limit. |
@@ -88,35 +99,49 @@ the LangGraph investigation agent remain separate work.
 | Alternatives | Separate collections allow independent configuration and rebuilds, but require multi-collection retrieval and merging. |
 | Tradeoffs | An unfiltered top-k may favor one record type. Deduplication and ranking are required regardless of collection layout. A shared collection does not prohibit running separate filtered searches. |
 
-## D07: Cohere evaluation API for embeddings
+## D07: Local BGE-small embeddings
 
 | Field | Details |
 | --- | --- |
-| Status | Adapter implemented with mocked tests; real account access unverified |
-| Decision | Use Cohere's evaluation service for the current testing workload. Keep embedding generation behind a provider-independent interface. Batch inputs, reuse cached results, and mock routine tests to conserve API calls. |
-| Rationale | The user expects low-volume testing over time and preferred a recurring evaluation allowance over a one-time token grant. |
-| Alternatives | OpenAI, Gemini, Voyage, managed open-weight endpoints, or local open-weight model serving were discussed. Existing OpenAI LLM usage does not require using OpenAI embeddings. |
-| Tradeoffs | Hosted-service dependency, quotas, and external data processing. Evaluation terms do not establish production authorization or a production SLA. Provider allowances can change; verify current terms before deployment. Cohere API selection is not a decision to self-host an open-weight model. |
+| Status | BGE adapter and readiness tooling implemented and verified with real CPU inference. Legacy Cohere settings remain; embedding-result caching and indexing are pending. |
+| Decision | Generate embeddings locally with `BAAI/bge-small-en-v1.5`, behind a provider-independent interface. Batch inputs and reuse cached results. Cohere API access is no longer a prerequisite for the selected embedding path. |
+| Rationale | The user selected BGE-small after comparing open models for future Docker/ECR deployment. It supports the planned input budget while retaining a small model and 384-dimensional vectors, without hosted embedding quotas or per-request API charges. |
+| Alternatives | MiniLM-L6-v2 is a lightweight baseline but defaults to 256-token inputs. BGE-base uses more resources and 768-dimensional vectors. BGE-M3 adds multilingual/long-context support with greater resource needs. Cohere was previously chosen for an expected recurring evaluation allowance; hosted providers remain alternatives, not fallbacks. |
+| Tradeoffs | We own inference CPU/memory, model packaging, startup loading, dependency maintenance, and scaling. Local inference avoids sending text to an embedding API but does not make the complete application offline: the OpenAI LLM gateway remains separate. Docker image size and AWS compute costs still matter. |
+| Verification | Verify local loading and representative Jira/GitHub retrieval before claiming quality or deployment suitability. Measure CPU latency, throughput, peak memory, and startup time; no GPU requirement or AWS instance size is established yet. |
 
-## D08: Proposed model configuration, pending compatibility checks
+## D08: BGE-small model configuration
 
 | Field | Details |
 | --- | --- |
-| Status | Configuration, response validation, and opt-in probe implemented; live model compatibility unverified |
-| Decision | Start with `embed-v5.0-fast`, 1,024-dimensional float vectors and cosine similarity, subject to access verification. Use document input mode for indexed text and query input mode for searches, as supported by the selected API. |
-| Rationale | A lightweight model and reduced vector size provide a starting configuration for retrieval evaluation. |
-| Alternatives | Higher-dimensional output, the Pro model, or a different model family may improve some workloads but change storage, latency, or integration. |
-| Tradeoffs | Reduced dimensions may affect quality. Model/dimension changes require compatible query vectors and a versioned reindexing plan; equal vector length alone does not make unrelated models compatible. Availability under the user's evaluation key has not been verified. There is no approved silent fallback. |
+| Status | Runtime choices and pinned revision implemented; real CPU inference verified. Retrieval evaluation pending. |
+| Decision | Use `BAAI/bge-small-en-v1.5` at revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` through Sentence Transformers on CPU, with 384-dimensional float vectors and cosine similarity. L2-normalize document and query embeddings. Use the same revision for both roles. Prepend `Represent this sentence for searching relevant passages: ` to queries only, exactly once; passages retain the D04 context prefix without that instruction. |
+| Rationale | BGE-small supports 512-token sequences and compact vectors, providing a local English retrieval candidate for Jira/GitHub text. Sentence Transformers provides a common model-loading and encoding interface. CPU execution establishes a deployment baseline without a GPU dependency. Normalization makes vector scaling consistent for cosine retrieval. Model-card guidance recommends query instructions for short-query-to-passage retrieval. |
+| Alternatives | MiniLM, BGE-base, and BGE-M3 remain evaluation alternatives. Direct Transformers inference, ONNX or other optimized runtimes, and GPU execution can be evaluated later. Query formatting without an instruction can also be evaluated; it is not an approved silent behavior change. |
+| Tradeoffs | Sentence Transformers adds inference dependencies and container size; CPU latency and throughput still require measurement. Normalization and instruction formatting must be included in cache fingerprints. The former `embed-v5.0-fast` / 1,024-dimensional Cohere configuration is superseded in design only. BGE needs matching collection dimensions and new cache fingerprints. Any previously generated vectors require re-embedding; equal vector length alone never establishes model compatibility. Model changes need a versioned reindexing plan. |
+| Verification | Real document/query inference produced finite 384-dimensional vectors with approximately unit L2 norm. Cached offline loading passed. Installed versions: Sentence Transformers 6.2.0, Transformers 5.22.2, PyTorch 2.15.0+cpu. Retrieval relevance and CPU latency/memory benchmarks remain pending; these checks do not establish production readiness. |
 
 ## D09: Model-matched local tokenizer
 
 | Field | Details |
 | --- | --- |
-| Status | Local loader tested with a synthetic tokenizer; provider-matched tokenizer unverified |
-| Decision | Count tokens locally using a tokenizer matching the chosen model. Count the exact prefixed input. Do not silently substitute another model's tokenizer. |
-| Rationale | Avoid network latency and API calls for repeated token counting. |
-| Alternatives | A hosted tokenizer adds requests; word/character estimates or another provider's tokenizer cannot guarantee our chosen model's token count. |
-| Tradeoffs | Tokenizer availability, downloads, versioning, and exact counting semantics must be checked. Matching tokenizer support for the proposed model remains unverified and is a prerequisite for implementation of exact token limits. |
+| Status | Mocked boundary tests and a real-tokenizer smoke check passed: 512-token input accepted, 513-token input rejected, including special tokens. Comprehensive tokenizer/chunking coverage remains pending. |
+| Decision | Count tokens locally using the tokenizer from the pinned BGE-small revision. Count the exact prefixed input with the special tokens and query instruction used by inference. Do not silently substitute another tokenizer. |
+| Rationale | Exact local counting avoids provider calls and protects the model's 512-token sequence limit. |
+| Alternatives | Word/character estimates or another model's tokenizer cannot enforce this limit. The earlier Cohere metadata/tokenizer-URL workflow is superseded. |
+| Tradeoffs | Existing local counting excludes model-added special tokens and cannot be assumed safe for BGE unchanged. Tokenizer/model artifacts and fingerprints must stay aligned. Prefixes, special tokens, and instructions reduce the passage budget. |
+| Verification | Test the actual pinned tokenizer against inference encoding at and beyond 512 tokens, including prefixes and special tokens; prevent silent truncation. Keep the 64-token overlap as an evaluation baseline. |
+
+## D18: Future Docker/ECR deployment considerations
+
+| Field | Details |
+| --- | --- |
+| Status | User-agreed on 2026-11-09; not implemented |
+| Decision | Bundle the pinned BGE model weights, matching tokenizer/configuration artifacts, and inference dependencies into the Docker image during image build. Load packaged artifacts from local files at runtime without downloading model files at container startup. Store the completed image in Amazon ECR for future deployment. |
+| Rationale | The same versioned artifacts can run locally and in AWS without requiring a model download at each container startup. |
+| Alternatives | Downloading weights on startup reduces image contents but introduces network availability and startup variability. A separate embedding service can scale independently but adds service operation and request handling. |
+| Tradeoffs | Bundled weights and inference dependencies increase image size and build/pull time. Each model-owning process consumes memory; worker counts require measurement. CPU execution is an evaluation target, not a measured performance guarantee. |
+| Verification | Verify offline model loading, image size, container startup, memory, and representative CPU load using the approved Sentence Transformers CPU baseline in D08. ECR stores images; compute hosting, application/service boundaries, AWS sizing, and future runtime optimizations remain undecided. No AWS deployment is authorized by this record. |
 
 ## D10: Offline batch indexing after canonical persistence
 
@@ -133,7 +158,7 @@ the LangGraph investigation agent remain separate work.
 | Field | Details |
 | --- | --- |
 | Status | Agreed design; not implemented |
-| Decision | Identify chunks by content rather than chunk number alone. Track source ownership and occurrence/location separately enough to distinguish repeated passages. Fingerprint the exact embedding input and embedding configuration, including model, dimensions, and document/query role. |
+| Decision | Identify chunks by content rather than chunk number alone. Track source ownership and occurrence/location separately enough to distinguish repeated passages. Fingerprint the exact embedding input and embedding configuration, including model revision, tokenizer identity, dimensions, document/query role, instruction formatting, and normalization policy. |
 | Rationale | Reuse unchanged embeddings even when content is reprocessed; identical text in different sources must retain its own provenance. |
 | Alternatives | Position-based IDs are simpler but shift after insertions; regenerating all embeddings wastes calls on unchanged inputs. |
 | Tradeoffs | Separate chunk occurrence identity, input fingerprint, and source version tracking are necessary. The precise ID encoding and duplicate-occurrence mapping are implementation details still to specify; content hashes alone do not identify where a passage came from. Changes to overlap or prefix can invalidate several inputs. Metadata-only changes need not generate new embeddings. |
@@ -200,7 +225,43 @@ the LangGraph investigation agent remain separate work.
 
 ## Implementation sequence and validation
 
-### First-increment implementation details
+### Delivery priority
+
+Build the working path first: canonical artifacts/evidence, source-aware
+chunking, BGE embeddings, Qdrant indexing, and semantic search.
+Keep source parsing private to the chunker and add abstractions only when
+the implementation demonstrates a concrete need.
+
+The agreed cache/workflow/retry/recovery designs remain later increments.
+Do not claim those capabilities are implemented in the initial working path.
+Preserve provenance, enforce token limits, use deterministic vector identities,
+and surface failures from the start. Database schema changes still require
+separate approval.
+
+### BGE adapter checkpoint (2026-11-09)
+
+- Added the provider-independent EmbeddingGateway protocol.
+- Implemented BGEEmbeddingGateway with explicit commit-SHA validation,
+  CPU inference, query formatting, normalized-vector validation, and
+  rejection of inputs exceeding 512 tokens without truncation.
+- All 49 model unit tests passed after migrating readiness checks to BGE.
+  Ruff and whitespace checks passed. Targeted Mypy passed earlier for the adapter.
+- Configured and downloaded revision
+  `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`.
+  Real document/query inference, unit norms, offline cache loading, and
+  512/513-token boundary smoke checks passed.
+- Replaced the deprecated dimension method with get_embedding_dimension();
+  cached inference passed with FutureWarning treated as an error.
+- Dependency imports and pip check passed. Dependencies were initially installed
+  directly; the subsequent manifest-based reinstall was blocked by network
+  permissions. Future dependency installation must use pyproject.toml.
+- Retrieval evaluation, chunking, embedding-result caching, indexing,
+  performance benchmarks, and container packaging remain pending.
+
+### Historical Cohere first-increment implementation details (superseded design)
+
+The following tables preserve the completed 2026-10-24 increment. They describe
+existing Cohere code, not the selected BGE implementation or its prerequisites.
 
 | Detail | Choice and tradeoff |
 | --- | --- |
@@ -222,18 +283,21 @@ the LangGraph investigation agent remain separate work.
 | Validation | Full suite: 184 tests passed, including live PostgreSQL/Neo4j tests and 28 added embedding checks. Ruff and targeted Mypy passed. Both database containers healthy. |
 | Remaining work | Verify real model/tokenizer access; implement chunking, chunk/cache/workflow schemas, Qdrant adapter, and batch runner/reporting. |
 
-1. Verify model access, local tokenizer compatibility, and API request semantics.
+1. Implement and verify the local BGE adapter and matching tokenizer using the approved D08 Sentence Transformers CPU runtime, normalized vectors, and query-only instruction, replacing the Cohere-specific readiness path. Select and pin the exact model revision and compatible dependency versions during implementation.
 2. Define domain/contracts and implement deterministic source-aware chunking.
 3. Add reviewed SQL schemas for chunks, embedding cache, and artifact workflow.
 4. Implement provider-independent embeddings and Qdrant storage/search adapters.
 5. Implement batch orchestration, bounded retries, cleanup, and JSON reporting.
 6. Validate retrieval relevance and failure recovery before declaring completion.
 
-Tests must cover prefix-inclusive token limits, overlap, repeated content,
+Tests must cover prefix- and special-token-inclusive limits without truncation,
+finite 384-dimensional vectors, BGE query/passage formatting, overlap, repeated content,
 stable fingerprints, unchanged-input cache reuse, metadata-only updates, removed
 chunks/evidence, partial uploads/cleanup failures, process recovery, retry counts,
-report contents, exit status, and source traceability. Mock routine provider calls;
-run real API checks explicitly to conserve the evaluation allowance.
+report contents, exit status, and source traceability. Keep routine tests isolated
+from downloads and external services; verify the real pinned BGE model/tokenizer
+separately. Compare retrieval quality and measure CPU latency/memory before
+declaring deployment suitability. Docker/ECR packaging remains future work.
 
 Source/evidence lineage also needs checking against actual code: domain evidence
 permits an absent `location.artifact_id`. Do not assume every stored evidence item
@@ -245,14 +309,20 @@ material deviations need an updated decision and appropriate authorization.
 
 ## References
 
-These links describe provider capabilities, not proof of access for this account:
+Current model specifications and future deployment references:
+
+- [BGE-small model card, usage, and license](https://huggingface.co/BAAI/bge-small-en-v1.5)
+- [MiniLM baseline model card](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+- [Using Amazon ECR images with ECS](https://docs.aws.amazon.com/AmazonECR/latest/userguide/ECR_on_ECS.html)
+- [Qdrant collections](https://qdrant.tech/documentation/manage-data/collections/)
+- [Qdrant filtering](https://qdrant.tech/documentation/concepts/filtering/)
+
+Historical Cohere references retained for the existing adapter:
 
 - [Cohere embedding models](https://docs.cohere.com/docs/cohere-embed)
 - [Cohere tokenizer guidance](https://docs.cohere.com/docs/tokens-and-tokenizers)
 - [Cohere evaluation limits](https://docs.cohere.com/v2/docs/rate-limits)
 - [Cohere pricing and trial terms](https://cohere.com/pricing)
-- [Qdrant collections](https://qdrant.tech/documentation/manage-data/collections/)
-- [Qdrant filtering](https://qdrant.tech/documentation/search/filtering/)
 
 Recheck mutable provider capabilities and terms before implementing adapters.
 
@@ -260,9 +330,16 @@ Recheck mutable provider capabilities and terms before implementing adapters.
 
 | Date | Change | Reason |
 | --- | --- | --- |
+| 2026-11-09 | Kept section extraction private to the chunker and prioritized a working chunk-to-search path before cache/workflow complexity | User requested clean modular implementation without unnecessary intermediate layers or test scaffolding |
+| 2026-11-09 | Specified initial source-section mapping, text validation, and evidence ownership for D02 | Ground chunking in existing connector fields and prevent invented content or ambiguous provenance |
+| 2026-11-09 | Recorded pinned BGE revision, dependency verification, readiness migration, real/offline inference, token-boundary smoke checks, and dimension-method update | Reflect verified behavior without claiming retrieval quality, indexing, or Docker completion |
+| 2026-11-09 | Promoted D18 build-time bundling of pinned model artifacts from proposed to agreed | User confirmed packaging model weights with the image to avoid model downloads at container startup. Docker implementation and AWS deployment remain pending. |
+| 2026-11-09 | Recorded the BGE protocol, adapter, declared dependency, and mocked-test checkpoint | Align implementation status with code while keeping real inference and application integration explicitly pending |
 | 2026-10-24 | Recorded D01-D17 from the design discussion; no code implemented | Preserve choices and tradeoffs before implementation |
 | 2026-10-24 | Captured shared collection instead of separate collections, and Cohere instead of the earlier OpenAI suggestion | User chose combined retrieval initially and a testing-oriented hosted provider |
 | 2026-10-24 | Captured local tokenizer, content-based IDs, separate SQL tables, and four total attempts one second apart | Final four design choices agreed by user |
 | 2026-10-24 | Reformatted all 17 decisions into structured tables with status, decision, rationale, alternatives, and tradeoffs | User requested a tabular design record; decisions unchanged |
 | 2026-10-24 | Started the first implementation increment with mocked provider tests and explicit live verification | User authorized implementation but deferred adding the real Cohere key |
 | 2026-10-24 | Completed the adapter/tokenizer/readiness increment; installed manifest dependencies and passed 184 tests | User requested manifest-based installation and started Docker for live database validation; Cohere access remains unverified |
+| 2026-11-09 | Superseded D07-D09 Cohere service/model/tokenizer choices with local BGE-small, 384-dimensional vectors, and model-matched token accounting; clarified D03 and added D18 future Docker/ECR considerations | User selected BGE-small after comparing open models and deployment needs. Retained the 512-token maximum and 64-token overlap as evaluation baselines. Cohere implementation/results remain historical; BGE code, benchmarks, runtime choices, and packaging are pending. |
+| 2026-11-09 | Finalized D08 runtime choices: Sentence Transformers, initial CPU execution, L2-normalized document/query vectors, query-only model instruction, and exact model revision to be pinned during implementation; aligned D18 and implementation sequence | User explicitly approved these choices and this design-record edit. Earlier proposed query formatting and undecided runtime/normalization are superseded; implementation, dependency versions, exact revision, and benchmarks remain pending. |

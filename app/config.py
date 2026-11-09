@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(default=1024, ge=1)
     embedding_timeout_seconds: float = Field(default=30.0, gt=0)
 
+    bge_model_revision: str = Field(
+        default="5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+        pattern=r"^[0-9a-f]{40}$",
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:

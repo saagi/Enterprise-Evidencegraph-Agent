@@ -40,6 +40,7 @@ app/
     gateway.py
     openai_gateway.py
     cohere_embeddings.py
+    bge_embeddings.py
     local_tokenizer.py
   storage/
     postgres.py
@@ -100,6 +101,10 @@ README.md
   live Cohere model/tokenizer access remains unverified.
 
 ## Testing
+- BGE checkpoint (2026-11-09): all 49 model unit tests passed,
+  including 15 mocked BGE cases. Ruff and targeted Mypy passed for the
+  BGE adapter. Real CPU inference, offline loading, normalized vectors,
+  and 512/513-token boundary smoke checks passed. Retrieval quality is unverified.
 - Verified baseline (2026-10-24): 184/184 tests passing on Python 3.12.15.
 - Includes 28 embedding adapter/tokenizer/compatibility tests with no Cohere calls.
 - Includes Neo4j connection-manager tests and a regression test for
@@ -143,19 +148,42 @@ Synchronization:
   then `python -m scripts.sync_graph` to initialize graph constraints and replay.
 - See docs/GRAPH_PERSISTENCE.md for wiring, recovery, and limitations.
 
-NEXT: Verify Cohere model/tokenizer access, then implement source-aware chunking
-and vector indexing. The first embedding adapter/tokenizer increment is complete.
+NEXT: Implement source-aware chunking, then reviewed chunk/cache/workflow
+storage and vector indexing. BGE inference and readiness checks are verified.
+The user selected BGE-small on 2026-11-09, superseding Cohere in the design.
+The provider-independent EmbeddingGateway protocol and BGEEmbeddingGateway
+adapter are implemented. The adapter requires an explicit model commit SHA,
+uses CPU inference and normalized vectors, adds the query instruction, and
+rejects inputs exceeding 512 tokens including special tokens.
+The readiness command uses BGE and the configured pinned revision.
+Legacy Cohere settings remain; ingestion-to-vector indexing is not implemented.
+
+Agreed embedding direction:
+- Local BGE-small, 384-dimensional vectors, cosine similarity.
+- Sentence Transformers on CPU initially, L2-normalized document/query vectors,
+  and the model-card instruction on queries only.
+- Keep a 512-token maximum including context prefixes and model-added special
+  tokens, with a target 64-token passage overlap. These are evaluation baselines.
+- Bundle pinned model weights and tokenizer artifacts during Docker image build.
+  This is agreed; Docker implementation and AWS compute selection remain pending.
+- Pinned revision: `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`.
+- Retrieval evaluation, comprehensive token/chunking tests, and CPU performance
+  benchmarks remain pending.
 
 Embedding/vector decisions and their tradeoffs are recorded in
 [docs/design/EMBEDDING_LAYER.md](design/EMBEDDING_LAYER.md). Its status tables
-distinguish implemented adapter code from the remaining design. Cohere model
-access and a matching local tokenizer remain unverified. See [design maintenance rules](design/README.md)
+distinguish historical Cohere code, verified BGE inference, and pending indexing.
+See [design maintenance rules](design/README.md)
 before implementing or changing a decision.
 
 Install dependencies from pyproject.toml with `python -m pip install -e .`.
-`python -m scripts.check_embedding_compatibility` checks local prerequisites only;
-`--live` explicitly calls Cohere with synthetic inputs. The user will add the real
-COHERE_API_KEY later; no Cohere requests were made in this increment.
+`python -m scripts.check_embedding_compatibility` checks installed prerequisites
+without loading weights. Its `--live` option loads the pinned BGE model,
+downloads uncached artifacts, and embeds synthetic document/query inputs.
+No Cohere key is required. Real inference and offline cache loading passed.
+Dependencies are installed and pip check passed. The subsequent manifest-based
+reinstall was blocked by network permissions; future installs must use
+pyproject.toml.
 
 Known limitations: replay is upsert-only, materializes the full snapshot, and
 holds a PostgreSQL transaction during graph writes. No deletion propagation,
