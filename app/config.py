@@ -36,6 +36,13 @@ class Settings(BaseSettings):
         pattern=r"^[0-9a-f]{40}$",
     )
 
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_collection: str = Field(
+        default="evidencegraph_bge_small_v1",
+        pattern=r"^[a-zA-Z0-9_-]+$",
+    )
+    qdrant_timeout_seconds: float = Field(default=30.0, gt=0)
+
 
 @lru_cache
 def get_settings() -> Settings:
