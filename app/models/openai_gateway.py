@@ -31,6 +31,10 @@ class OpenAIGateway:
             max_retries=settings.llm_max_retries,
         )
 
+    def close(self) -> None:
+        """Release the underlying OpenAI client and its connections."""
+        self._client.close()
+
     def generate_structured(
         self,
         *,
