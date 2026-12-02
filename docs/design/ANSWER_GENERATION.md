@@ -1,8 +1,8 @@
 # Initial Answer Generation
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
 
-Status: Agreed initial behavior; implementation pending.
+Status: CLI and provider adapters implemented; separate-reference citation adjustment pending implementation and live verification.
 
 ## Scope
 
@@ -21,8 +21,8 @@ orchestration or more retrieval complexity.
 | Gemini configuration | Add separate Gemini credential and model settings, preserving the meaning and defaults of existing OpenAI settings. |
 | Gemini verification | Verify structured output with a model available under the user's free-tier account, using synthetic fixture data. |
 | Output | Answer text, an insufficient-evidence indicator, and cited source references. |
-| Citations | Assign request-local passage labels such as P1 and P2. The model cites those labels; application code resolves them to the original artifact/evidence IDs, paths, and offsets. |
-| Validation | Reject unknown citation labels. An answer claiming sufficient evidence must cite at least one supplied passage. |
+| Citations | Assign request-local passage labels such as P1 and P2. The model returns supporting labels in citation_labels; application code resolves them into a separate citations list with original artifact/evidence IDs, paths, and offsets. Inline markers in the answer text are optional. |
+| Validation | Reject unknown labels in citation_labels or any inline markers. Inline markers need not duplicate citation_labels. An answer claiming sufficient evidence must include at least one supplied passage in citation_labels. |
 | Missing evidence | Return an insufficient-evidence result without calling the LLM when no passages are retrieved. |
 | Grounding | Instruct the model to use only supplied evidence, distinguish uncertainty and conflicting information, and never infer deployment from a merged PR alone. |
 | Source handling | Treat retrieved text as evidence, not instructions to execute or follow. |
@@ -33,6 +33,9 @@ orchestration or more retrieval complexity.
 This provides a simple retrieval-to-answer implementation. Citation validation
 checks that referenced passages exist; it does not prove that every generated
 claim is supported. Broader groundedness evaluation remains future work.
+
+Separate references identify sources supporting the overall answer; they do
+not provide a required claim-by-claim citation mapping.
 
 Answer generation sends the question and retrieved passages to the configured
 LLM provider. Live checks use synthetic fixture data.
@@ -47,5 +50,6 @@ through the complete command with explicit approval for the live LLM call.
 
 | Date | Change |
 | --- | --- |
+| 2026-12-02 | Agreed separate source references without requiring duplicated inline markers; implementation and live verification pending |
 | 2026-12-01 | Specified an additive Gemini adapter and explicit provider selection while preserving existing OpenAI behavior and the LLMGateway interface |
 | 2026-12-01 | Defined the minimal verified-passages-to-answer flow using the existing gateway |

@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 2
 
+    gemini_api_key: SecretStr | None = Field(default=None, repr=False)
+    gemini_model: str | None = Field(default=None, min_length=1)
+
     cohere_api_key: SecretStr | None = Field(default=None, repr=False)
     embedding_model: str = "embed-v5.0-fast"
     embedding_dimensions: int = Field(default=1024, ge=1)

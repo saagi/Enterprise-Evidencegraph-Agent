@@ -14,10 +14,14 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from transformers import AutoTokenizer
 
+from app.answering import AnswerGenerationError, generate_answer
 from app.config import get_settings
 from app.domain.models import Source
 from app.ingestion.chunking import ArtifactChunker
 from app.models.bge_embeddings import BGEEmbeddingError, BGEEmbeddingGateway
+from app.models.factory import create_llm_gateway
+from app.models.gemini_gateway import GeminiGatewayError
+from app.models.openai_gateway import LLMGatewayError
 from app.storage.postgres import PostgresDatabase
 from app.storage.qdrant import QdrantError, QdrantVectorStore
 from app.storage.repositories import (
@@ -150,7 +154,7 @@ def _hydrate(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Index all or selected artifacts, then optionally search their passages."""
+    """Index artifacts, search verified passages, and optionally generate an answer."""
     parser = argparse.ArgumentParser(description=__doc__)
     indexing = parser.add_mutually_exclusive_group()
     indexing.add_argument(
@@ -165,8 +169,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Canonical artifact ID to index; repeat for multiple artifacts",
     )
     parser.add_argument("--query", help="Question to search against indexed passages")
+    parser.add_argument(
+        "--answer",
+        action="store_true",
+        help="Generate a cited answer from retrieved passages using the configured LLM",
+    )
     parser.add_argument("--limit", type=int, default=5)
     args = parser.parse_args(argv)
+    if args.answer and args.query is None:
+        parser.error("--answer requires --query")
     if not args.index_all and not args.index_artifact and args.query is None:
         parser.error("Provide --index-all, --index-artifact, or --query")
     if args.query is not None and not args.query.strip():
@@ -239,15 +250,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             ]
             report["query"] = args.query
 
+            if args.answer:
+                stage = "answer generation"
+                if report["matches"]:
+                    with create_llm_gateway(settings) as gateway:
+                        answer = generate_answer(args.query, report["matches"], gateway)
+                else:
+                    answer = generate_answer(args.query, [])
+                report["answer"] = answer.model_dump(mode="json")
+
         print(json.dumps(report, indent=2))
         return 0
-    except (SemanticSearchError, BGEEmbeddingError, QdrantError) as exc:
+    except (
+        SemanticSearchError,
+        BGEEmbeddingError,
+        QdrantError,
+        AnswerGenerationError,
+        GeminiGatewayError,
+        LLMGatewayError,
+    ) as exc:
         print(json.dumps({"stage": stage, "error": str(exc)}))
         return 1
     except (SQLAlchemyError, OSError, ValueError):
         print(json.dumps({
             "stage": stage,
-            "error": "Operation failed; check services, configuration, and model cache",
+            "error": (
+                "Operation failed; check services, configuration, "
+                "model cache, and LLM settings"
+            ),
         }))
         return 1
     finally:

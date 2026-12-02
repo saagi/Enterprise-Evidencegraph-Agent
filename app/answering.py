@@ -51,8 +51,11 @@ Do not use outside knowledge to fill gaps or invent facts, sources, or events.
 Distinguish reported claims from established facts and explain uncertainty
 or conflicting evidence. A merged pull request does not prove deployment.
 
-Cite factual statements with individual passage markers such as [P1] or [P2].
-Return citation_labels containing exactly the labels used in those markers.
+Return citation_labels listing the passages supporting your answer.
+Use unbracketed labels such as "P1" and "P2" in citation_labels.
+Example: answer="PR #829 fixes the issue.", citation_labels=["P1"].
+Inline passage markers in the answer text are optional.
+Include only passages that support facts stated in the answer.
 Use only labels supplied in the input.
 If the passages cannot answer the question, set insufficient_evidence to true
 and explain what is missing. Cite any partial facts you include.
@@ -129,8 +132,6 @@ def generate_answer(
     supplied_labels = set(references)
     if (set(labels) | inline_labels) - supplied_labels:
         raise AnswerGenerationError("Answer references an unknown passage")
-    if inline_labels != set(labels):
-        raise AnswerGenerationError("Inline citations and citation labels do not match")
     if not draft.answer.strip():
         raise AnswerGenerationError("The model returned an empty answer")
     if not draft.insufficient_evidence and not labels:
