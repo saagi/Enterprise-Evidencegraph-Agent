@@ -1,10 +1,8 @@
 """Index canonical PostgreSQL records and search their source-backed passages."""
 
 import argparse
-import hashlib
 import json
 import os
-import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -22,6 +20,7 @@ from app.models.bge_embeddings import BGEEmbeddingError, BGEEmbeddingGateway
 from app.models.factory import create_llm_gateway
 from app.models.gemini_gateway import GeminiGatewayError
 from app.models.openai_gateway import LLMGatewayError
+from app.retrieval import SemanticSearchError, retrieve_passages
 from app.storage.postgres import PostgresDatabase
 from app.storage.qdrant import QdrantError, QdrantVectorStore
 from app.storage.repositories import (
@@ -29,10 +28,6 @@ from app.storage.repositories import (
     PostgresEvidenceRepository,
 )
 from app.storage.schema import ArtifactRow
-
-
-class SemanticSearchError(RuntimeError):
-    """A safe explanation of missing or inconsistent canonical search data."""
 
 
 def _index(
@@ -70,87 +65,6 @@ def _index(
 
     vectors = embedding.embed_documents([chunk.embedding_input for chunk in chunks])
     return len(store.upsert(chunks, vectors))
-
-
-def _hydrate(
-    match: dict[str, Any],
-    artifacts: PostgresArtifactRepository,
-    evidence: PostgresEvidenceRepository,
-) -> dict[str, Any]:
-    payload = match["payload"]
-    artifact = artifacts.get_artifact(payload["artifact_id"])
-    if artifact is None:
-        raise SemanticSearchError("Search result refers to a missing canonical artifact")
-
-    path = payload.get("source_path")
-    evidence_id = payload.get("evidence_id")
-    original: object = None
-    section_name = ""
-
-    if evidence_id is not None:
-        if not isinstance(evidence_id, str) or path != "/content":
-            raise SemanticSearchError("Invalid evidence reference in search result")
-        item = evidence.get_evidence(evidence_id)
-        if (
-            item is None
-            or item.source != artifact.source
-            or item.location is None
-            or item.location.artifact_id != artifact.id
-        ):
-            raise SemanticSearchError("Search result evidence ownership is invalid")
-        original = item.content
-        section_name = item.evidence_type.value
-    elif artifact.source == Source.JIRA and path == "/content/description":
-        original = artifact.content.get("description")
-        section_name = "Description"
-    elif artifact.source == Source.GITHUB and path == "/content/body":
-        original = artifact.content.get("body")
-        section_name = "Body"
-    elif artifact.source == Source.JIRA and isinstance(path, str):
-        comment_path = re.fullmatch(r"/content/comments/(\d+)/body", path)
-        comments = artifact.content.get("comments")
-        if comment_path and isinstance(comments, list):
-            index = int(comment_path.group(1))
-            if index < len(comments) and isinstance(comments[index], dict):
-                original = comments[index].get("body")
-                section_name = "Comment"
-
-    start = payload.get("start_offset")
-    end = payload.get("end_offset")
-    if (
-        not isinstance(original, str)
-        or type(start) is not int
-        or type(end) is not int
-        or not 0 <= start < end <= len(original)
-    ):
-        raise SemanticSearchError("Search result has invalid source location or offsets")
-
-    passage = original[start:end]
-    embedding_input = (
-        f"Source: {artifact.source.value}\n"
-        f"Title: {artifact.title or ''}\n"
-        f"Section: {section_name}\n\n"
-        f"{passage}"
-    )
-    if (
-        hashlib.sha256(passage.encode()).hexdigest() != payload.get("text_hash")
-        or hashlib.sha256(embedding_input.encode()).hexdigest() != payload.get("input_hash")
-    ):
-        raise SemanticSearchError(
-            "Search result is stale; canonical content changed since indexing"
-        )
-
-    return {
-        "artifact_id": artifact.id,
-        "evidence_id": evidence_id,
-        "source": artifact.source.value,
-        "title": artifact.title,
-        "source_path": path,
-        "start_offset": start,
-        "end_offset": end,
-        "score": match["score"],
-        "text": passage,
-    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -242,12 +156,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
         if args.query is not None:
-            stage = "search"
-            matches = store.search(embedding.embed_query(args.query), limit=args.limit)
-            stage = "canonical passage retrieval"
-            report["matches"] = [
-                _hydrate(match, artifacts, evidence) for match in matches
-            ]
+            stage = "search and canonical passage retrieval"
+            report["matches"] = retrieve_passages(
+                args.query,
+                embedding=embedding,
+                store=store,
+                artifacts=artifacts,
+                evidence=evidence,
+                limit=args.limit,
+            )
             report["query"] = args.query
 
             if args.answer:

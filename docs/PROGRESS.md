@@ -1,5 +1,47 @@
 # Progress
 
+## 2026-12-02: Live command-line answers with verified source references
+
+- Working CLI flow: existing canonical PostgreSQL artifacts/evidence →
+  source-aware chunks → pinned BGE embeddings → Qdrant search →
+  verified PostgreSQL passages → Gemini answer with source references.
+- Added app/answering.py for structured answers, evidence-sufficiency status,
+  and citations resolved to canonical artifact/evidence IDs, paths, and offsets.
+  Unknown references and supported answers without sources are rejected.
+  Empty retrieval returns insufficient evidence without an LLM call.
+- Added the Gemini adapter and provider factory behind the existing LLMGateway
+  interface. OpenAI remains the default; Gemini is selected through configuration.
+  The factory closes the selected provider connection after use.
+- Added --answer to scripts/semantic_search.py; it requires --query.
+  Search-only usage continues without answer generation.
+- Verified live Gemini generation with gemini-3.5-flash-lite.
+  Added scripts/check_gemini_api.py for direct model diagnostics using existing
+  dependencies, with plain/structured requests and redacted error reporting.
+- Removed the requirement to duplicate citations inside answer text.
+  Supporting labels are resolved into a separate sources list; unknown inline
+  references remain rejected. Recorded the decision in ANSWER_GENERATION.md.
+- Live CLI verification against existing fixtures passed: --index-all indexed
+  nine chunks, search returned five verified passages, and Gemini correctly
+  identified PR #829 as the fix for PAY-1842 with canonical source references.
+- Search-only behavior passed. A deployment question correctly avoided claiming
+  production deployment. The user also verified a combined issue/fix question.
+- Validation: 52 model unit tests passed, including three Gemini gateway tests.
+  Ruff and focused in-memory citation/CLI checks passed. The full suite was
+  not rerun. These CLI checks started from previously ingested fixture data.
+
+### Current limitations and next step
+
+- Answer quality needs further evaluation: the deployment answer returned
+  insufficient_evidence=false despite missing deployment confirmation, and
+  another answer described timing after token refresh as a cause without
+  establishing the precise root cause.
+- Citation validation checks source identity, not whether every claim is
+  supported. Artifact/evidence duplicates can appear in retrieval and citations.
+- Next milestone: expose the working flow through FastAPI, then package and
+  deploy it according to docs/DEPLOYMENT_PLAN.md.
+- Advanced retrieval, graph/agent integration, broader evaluation, and
+  operational hardening remain pending.
+
 ## 2026-11-29: Live semantic retrieval from canonical PostgreSQL data
 
 - Current working flow: canonical PostgreSQL artifacts/evidence → source-aware

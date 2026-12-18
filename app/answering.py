@@ -26,6 +26,7 @@ class Citation(DomainModel):
     source_path: str = Field(min_length=1)
     start_offset: int = Field(ge=0, strict=True)
     end_offset: int = Field(gt=0, strict=True)
+    text: str = Field(min_length=1, strict=True)
 
 
 class GroundedAnswer(DomainModel):
@@ -100,8 +101,9 @@ def generate_answer(
                 source_path=passage["source_path"],
                 start_offset=passage["start_offset"],
                 end_offset=passage["end_offset"],
+                text=passage["text"],
             )
-            text = passage["text"]
+            text = reference.text
         except (KeyError, TypeError, ValidationError):
             raise ValueError("Invalid verified passage or provenance") from None
 
@@ -113,10 +115,7 @@ def generate_answer(
             raise ValueError("Passage text and source offsets are inconsistent")
 
         references[label] = reference
-        context.append({
-            **reference.model_dump(mode="json"),
-            "text": text,
-        })
+        context.append(reference.model_dump(mode="json"))
 
     draft = gateway.generate_structured(
         system_prompt=_SYSTEM_PROMPT,

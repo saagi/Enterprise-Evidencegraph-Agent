@@ -1,3 +1,5 @@
+fastapi<0.169,>=0.168.1
+uvicorn<0.58,>=0.57.0
 pydantic<3.0,>=2.9
 pydantic-settings<3.0,>=2.5
 openai<3.0,>=2.0
@@ -6,6 +8,7 @@ psycopg[binary]<4.0,>=3.2
 neo4j<6.0,>=5.28
 httpx<1.0,>=0.27
 tokenizers<1.0,>=0.20
+sentence-transformers<7.0,>=6.2
 
 [dev]
 pytest<9.0,>=8.3
