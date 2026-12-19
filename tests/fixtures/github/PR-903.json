@@ -1,0 +1,16 @@
+{
+  "id": 184903,
+  "number": 903,
+  "title": "Add end-to-end regression coverage for concurrent checkout retries and duplicate webhooks",
+  "body": "Adds broader concurrency regression coverage for PAY-1901. The end-to-end scenario submits concurrent retries for one checkout and redelivers the same payment.captured webhook. The expected result is one payment creation and one application of the webhook side effects.\n\nThe scenario exercises the API idempotency change in https://github.com/acme/payments-api/pull/901 together with worker deduplication in https://github.com/acme/payment-worker/pull/902. Focused checks for those changes do not replace this combined regression scenario.\n\nReview update on December 12, 2026: this PR remains open. The CI scenario intermittently times out while waiting for webhook acknowledgement. Review is blocked until the timing-dependent wait is replaced with deterministic synchronization and the regression run completes successfully. Broader concurrency regression validation is therefore not complete.\n\nThis PR changes test coverage, not production payment handling. It has not merged and provides no production deployment confirmation. PAY-1901 still requires successful regression validation and the separate payment-worker production rollout before closure.",
+  "state": "open",
+  "merged": false,
+  "merged_at": null,
+  "closed_at": null,
+  "created_at": "2026-12-07T09:00:00Z",
+  "updated_at": "2026-12-12T13:30:00Z",
+  "html_url": "https://github.com/acme/payments-api/pull/903",
+  "user": { "login": "priya-shah" },
+  "base": { "ref": "main", "repo": { "full_name": "acme/payments-api" } },
+  "head": { "ref": "test/concurrent-checkout-webhook-regression" }
+}

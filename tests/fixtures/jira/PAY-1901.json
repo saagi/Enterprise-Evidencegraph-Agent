@@ -1,0 +1,49 @@
+{
+  "id": "1001901",
+  "key": "PAY-1901",
+  "fields": {
+    "summary": "Duplicate charges when checkout requests and payment webhooks are retried",
+    "description": "Customers can receive duplicate charges when checkout requests are retried after a gateway timeout. Investigation found that the API creates a new payment for each retry instead of reusing a stable checkout idempotency key. The payment worker also processes repeated payment.captured webhooks more than once. Resolution requires both API request idempotency and worker webhook deduplication, followed by concurrency regression validation. An API-only deployment does not complete this ticket.",
+    "status": {
+      "name": "In Progress"
+    },
+    "priority": {
+      "name": "Critical"
+    },
+    "project": {
+      "key": "PAY",
+      "name": "Payments Platform"
+    },
+    "assignee": {
+      "displayName": "Alice Chen"
+    },
+    "created": "2026-12-05T09:00:00Z",
+    "updated": "2026-12-12T14:00:00Z",
+    "comments": [
+      {
+        "id": "comment-1901-101",
+        "author": {
+          "displayName": "Alice Chen"
+        },
+        "created": "2026-12-06T15:30:00Z",
+        "body": "The remediation is split across repositories. https://github.com/acme/payments-api/pull/901 reuses a checkout idempotency key for retried API requests. https://github.com/acme/payment-worker/pull/902 deduplicates payment.captured webhooks. Both changes are required to address the two duplicate-processing paths."
+      },
+      {
+        "id": "comment-1901-102",
+        "author": {
+          "displayName": "Bob Rao"
+        },
+        "created": "2026-12-09T09:15:00Z",
+        "body": "PR #901 in acme/payments-api merged on December 7. Release payments-api-2026.12.08.1 containing that change was deployed to production on December 8 at 15:00 UTC. PR #902 in acme/payment-worker merged on December 8 and was deployed to staging at 16:00 UTC. The worker production rollout is still pending, so PAY-1901 remains In Progress."
+      },
+      {
+        "id": "comment-1901-103",
+        "author": {
+          "displayName": "Priya Shah"
+        },
+        "created": "2026-12-12T14:00:00Z",
+        "body": "https://github.com/acme/payments-api/pull/903 adds concurrent-checkout regression tests and remains open. Sequential API retry checks passed in production, but that does not demonstrate that duplicate webhooks are prevented. Do not close PAY-1901 until the worker production rollout and concurrency regression validation are complete."
+      }
+    ]
+  }
+}

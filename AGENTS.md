@@ -44,9 +44,11 @@ and understand before extending it.
 - Pydantic and SQLAlchemy
 - PostgreSQL 16
 - Neo4j 5 Community
-- OpenAI LLM gateway
+- Provider-independent OpenAI and Gemini LLM gateways
+- Local BGE-small embeddings and Qdrant semantic retrieval
+- FastAPI and a dark Streamlit interface with temporary multi-turn chat
 - LangGraph (planned)
-- Vector DB and hybrid retrieval (planned)
+- BM25, hybrid retrieval, and reranking (planned)
 - Pytest, Ruff, Mypy
 - Docker Compose
 

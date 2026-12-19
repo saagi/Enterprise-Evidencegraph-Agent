@@ -1,0 +1,34 @@
+{
+  "id": "1003102",
+  "key": "REP-3102",
+  "fields": {
+    "summary": "Large CSV report exports time out while buffering results in memory",
+    "description": "CSV report exports with more than one million rows can exceed the synchronous request timeout. Profiling shows that the reports API builds the entire CSV in memory before returning a response. Increasing the timeout alone does not address memory pressure. A timeout-only proposal was tested in staging and rejected. Background export jobs with streamed output have been discussed but have not been implemented or deployed. REP-3102 remains unresolved.",
+    "status": { "name": "In Progress" },
+    "priority": { "name": "High" },
+    "project": { "key": "REP", "name": "Reporting Platform" },
+    "assignee": { "displayName": "Elena Garcia" },
+    "created": "2026-12-14T09:00:00Z",
+    "updated": "2026-12-16T15:00:00Z",
+    "comments": [
+      {
+        "id": "comment-3102-101",
+        "author": { "displayName": "Elena Garcia" },
+        "created": "2026-12-14T11:00:00Z",
+        "body": "https://github.com/acme/reports-api/pull/906 proposes increasing the synchronous export timeout from 180 to 600 seconds. This is a proposed workaround, not a confirmed fix for the in-memory CSV buffering problem."
+      },
+      {
+        "id": "comment-3102-102",
+        "author": { "displayName": "Sam Patel" },
+        "created": "2026-12-15T13:00:00Z",
+        "body": "Staging evaluation with 1.2 million rows peaked at 2.1 GB of worker memory and still timed out with the proposed 600-second timeout. Review recommends a background export job with streamed output. That architecture is a recommendation only; no implementation or production deployment is recorded."
+      },
+      {
+        "id": "comment-3102-103",
+        "author": { "displayName": "Elena Garcia" },
+        "created": "2026-12-16T15:00:00Z",
+        "body": "PR #906 in acme/reports-api was closed without merging at 14:00 UTC today after the staging evaluation. Its branch was never deployed to production. Closing the PR does not resolve REP-3102: the ticket remains In Progress, and the asynchronous streamed-export proposal remains unimplemented."
+      }
+    ]
+  }
+}

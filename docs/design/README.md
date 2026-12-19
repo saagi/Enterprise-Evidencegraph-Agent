@@ -8,8 +8,14 @@ remains authoritative for actual behavior.
 
 | Area | Record | Status |
 | --- | --- | --- |
-| Embeddings and vector indexing | [Embedding layer](EMBEDDING_LAYER.md) | Local BGE-small agreed (2026-11-09); BGE adapter, verification, and indexing pending. Earlier Cohere increment remains implemented. |
+| Embeddings and vector indexing | [Embedding layer](EMBEDDING_LAYER.md) | BGE chunking, Qdrant indexing, and PostgreSQL-verified semantic retrieval implemented; fixture checks passed. Cache/workflow recovery and Docker packaging remain pending. |
 | Graph persistence and recovery | [Graph persistence](../GRAPH_PERSISTENCE.md) | Implemented; operational behavior and limitations documented |
+| Answers, API, interface, and conversation | [Answer generation](ANSWER_GENERATION.md) | OpenAI/Gemini gateways, FastAPI, dark Streamlit chat, bounded conversation context, and source references implemented; local fixture flow verified. Broader groundedness evaluation remains pending. |
+
+The current application uses semantic retrieval and PostgreSQL verification.
+Neo4j is a separately implemented projection; graph traversal, hybrid retrieval,
+and LangGraph are not connected to the answer endpoint. Packaging and hosting
+status are recorded in [the deployment plan](../DEPLOYMENT_PLAN.md).
 
 ## Maintenance rules
 

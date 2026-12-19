@@ -7,10 +7,18 @@ import streamlit as st
 from pydantic import ValidationError
 
 from app.answering import Citation, GroundedAnswer
+from app.config import get_settings
+from app.conversation import ConversationContext, ConversationTurn, build_context
 
 
-def request_answer(question: str) -> GroundedAnswer:
+def request_answer(
+    question: str,
+    context: ConversationContext | None = None,
+) -> GroundedAnswer:
     """Request and validate an answer from the configured API."""
+    payload: dict[str, object] = {"question": question, "limit": 5}
+    if context is not None:
+        payload["context"] = context.model_dump(mode="json")
     base_url = os.getenv(
         "EVIDENCEGRAPH_API_URL", "http://127.0.0.1:8000"
     ).rstrip("/")
@@ -20,7 +28,7 @@ def request_answer(question: str) -> GroundedAnswer:
     ) as client:
         response = client.post(
             f"{base_url}/ask",
-            json={"question": question, "limit": 5},
+            json=payload,
         )
         response.raise_for_status()
         return GroundedAnswer.model_validate(response.json())
@@ -64,7 +72,7 @@ def render_answer(answer: GroundedAnswer) -> None:
 
 
 def main() -> None:
-    """Render the question form and latest answer."""
+    """Render the current conversation and accept a follow-up question."""
     st.set_page_config(
         page_title="EvidenceGraph",
         layout="centered",
@@ -73,45 +81,84 @@ def main() -> None:
     st.title("EvidenceGraph")
     st.caption("Investigate questions using your Jira and GitHub evidence.")
 
-    with st.form("question_form"):
-        question = st.text_area(
-            "Your question",
-            placeholder="Which PR fixes PAY-1842?",
-            max_chars=5000,
-            height=120,
+    if st.button("New chat"):
+        st.session_state.pop("conversation", None)
+        st.rerun()
+
+    history: list[tuple[str, GroundedAnswer]] = st.session_state.setdefault(
+        "conversation", []
+    )
+    for previous_question, previous_answer in history:
+        with st.chat_message("user"):
+            st.text(previous_question)
+        with st.chat_message("assistant"):
+            render_answer(previous_answer)
+
+    question = st.chat_input(
+        "Ask about your Jira or GitHub evidence",
+        max_chars=5000,
+        key="chat_question",
+    )
+    if not isinstance(question, str):
+        return
+    question = question.strip()
+    if not question:
+        st.warning("Enter a question to get started.")
+        return
+
+    with st.chat_message("user"):
+        st.text(question)
+
+    try:
+        max_tokens = get_settings().conversation_context_max_tokens
+    except (OSError, ValueError):
+        st.error("Unable to load conversation settings.")
+        return
+
+    turns = [
+        ConversationTurn(
+            question=previous_question,
+            answer=previous_answer.answer,
+            source_identifiers=list(dict.fromkeys(
+                citation.artifact_id for citation in previous_answer.citations
+            )),
         )
-        submitted = st.form_submit_button("Ask", type="primary")
+        for previous_question, previous_answer in history
+    ]
+    try:
+        context = build_context(question, turns, max_tokens=max_tokens)
+    except ValueError:
+        st.warning(
+            "The question and investigation context exceed the budget. "
+            "Shorten your question or start a new chat."
+        )
+        return
 
-    if submitted:
-        st.session_state.pop("last_answer", None)
-        question = question.strip()
-        if not question:
-            st.warning("Enter a question to get started.")
-        else:
-            try:
-                with st.spinner("Finding evidence and preparing your answer…"):
-                    answer = request_answer(question)
-                st.session_state["last_answer"] = answer
-            except httpx.HTTPStatusError as exc:
-                messages = {
-                    422: "The question could not be processed. Try a shorter question.",
-                    502: "An answer could not be generated. Please try again.",
-                    503: "The answer service is temporarily unavailable.",
-                }
-                st.error(messages.get(
-                    exc.response.status_code,
-                    "The request could not be completed. Please try again.",
-                ))
-            except httpx.TimeoutException:
-                st.error("The answer took too long. Please try again.")
-            except httpx.HTTPError:
-                st.error("Unable to reach the answer service.")
-            except (OSError, ValueError, ValidationError):
-                st.error("The answer service returned an invalid response or configuration.")
-
-    answer = st.session_state.get("last_answer")
-    if answer is not None:
-        render_answer(answer)
+    with st.chat_message("assistant"):
+        try:
+            with st.spinner("Finding evidence and preparing your answer…"):
+                answer = request_answer(question, context)
+            history.append((question, answer))
+            render_answer(answer)
+        except httpx.HTTPStatusError as exc:
+            messages = {
+                422: (
+                    "The question or context could not be processed. "
+                    "Try a shorter question or New chat."
+                ),
+                502: "An answer could not be generated. Please try again.",
+                503: "The answer service is temporarily unavailable.",
+            }
+            st.error(messages.get(
+                exc.response.status_code,
+                "The request could not be completed. Please try again.",
+            ))
+        except httpx.TimeoutException:
+            st.error("The answer took too long. Please try again.")
+        except httpx.HTTPError:
+            st.error("Unable to reach the answer service.")
+        except (OSError, ValueError, ValidationError):
+            st.error("The answer service returned an invalid response or configuration.")
 
 
 if __name__ == "__main__":

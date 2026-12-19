@@ -1,5 +1,110 @@
 # Progress
 
+The newest entry is the current resume point. Earlier entries preserve the
+implementation status and verification results observed on their dates.
+
+## 2026-12-20: Multi-turn chat, expanded fixtures, and documentation audit
+
+- The user verified the local multi-turn Streamlit chat and expanded sample-data
+  investigations. The working path is fixture ingestion → PostgreSQL → BGE/Qdrant
+  retrieval → canonical passage verification → configured LLM → FastAPI/Streamlit.
+- Added app/conversation.py for context models, estimated-token budgeting,
+  oldest-complete-exchange trimming, and standalone-question resolution or
+  clarification through the existing LLMGateway.
+- CONVERSATION_CONTEXT_MAX_TOKENS defaults to 8,000 estimated tokens, using
+  serialized JSON characters divided by four and rounded upward. The budget
+  includes the question, investigation anchor, retained exchanges, and source IDs;
+  it excludes system instructions, fresh evidence, and generated output.
+- POST /ask accepts optional context and validates its budget before model calls.
+  Contextual questions resolve references before retrieving fresh evidence.
+  Clarification returns without retrieval; requests without history skip the
+  resolver. Citation labels and source mappings remain local to each answer.
+- Streamlit now renders a conversation with per-answer evidence and New chat.
+  Only successful responses become completed turns. The sent context is bounded;
+  the complete visible transcript remains temporary session memory and is not
+  automatically capped or persisted to a database.
+- Added nine synthetic JSON fixtures, bringing the sample set to four Jira
+  tickets and seven PRs. New cases cover PAY-1901's multi-repository partial
+  rollout, ORD-2204's regression/rollback, and REP-3102's closed-unmerged proposal.
+- Added scripts/ingest_fixtures.py to reuse existing normalization, processing,
+  and PostgreSQL upserts. It validates all fixtures before database writes,
+  commits each artifact separately, and reports partial progress on failure.
+  Semantic relationship extraction and graph projection are not enabled by it.
+- The fixture-loading milestone processed 11 artifacts, 37 events, and 27
+  evidence records. Repeat ingestion left row counts unchanged. Explicit indexing
+  stored 49 Qdrant passages. All three scenario retrieval checks passed using
+  limit 15; the UI retains the default limit of 5. The user then confirmed chat
+  appeared to work with the new data.
+- Reviewed first-party source, tests, configuration, and all nine Markdown files
+  with component audits. Reconciled implemented, verified, historical, and deferred
+  behavior without changing application code as part of the documentation batch.
+- Fresh audit verification: 156 tests/unit cases and five additional mocked
+  storage tests passed. Repository-wide Ruff reported 17 existing issues in
+  unchanged source/test files. Database-writing integration tests and full Mypy
+  checks were not rerun during the audit.
+- Recent API/UI/conversation/retrieval/loader checks included inline/mock checks
+  and live demonstrations. Dedicated permanent regression files for all these
+  newer components are still missing; fixture examples are not broad evaluation.
+
+### Resume here
+
+- Next: Docker packaging for the API and separate Streamlit process, with pinned
+  BGE weights/tokenizer bundled at image build. Verify the same browser flow
+  through Compose before ECR publication or cloud provisioning.
+- Include scripts, fixtures, and Streamlit configuration in packaging. Container
+  addresses/listeners, persistent volumes, runtime secrets, and restricted access
+  still require implementation and verification. EC2, region, and sizing remain
+  open deployment decisions.
+- Current startup and sample commands are in [README.md](../README.md).
+  See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for the current component map and
+  [DEPLOYMENT_PLAN.md](DEPLOYMENT_PLAN.md) for the remaining release sequence.
+- Existing limitations remain: semantic claim verification and evidence-sufficiency
+  quality, duplicate top-k passages, stale-vector cleanup, no authentication,
+  graph/agent integration, hybrid retrieval, and operational hardening.
+
+## 2026-12-19: Live FastAPI and dark Streamlit interface
+
+- User verified the local browser flow: Streamlit question → FastAPI →
+  BGE/Qdrant retrieval → verified PostgreSQL passages → Gemini answer
+  with expandable evidence.
+- Added app/retrieval.py and updated the CLI to share passage retrieval,
+  ownership checks, offsets, and hash verification with the API.
+- Added app/api.py with POST /ask and GET /health. BGE loads once per
+  application process; resources are closed on shutdown.
+  /health reports process liveness, not dependency readiness.
+- Citations now include the original verified passage text for evidence display.
+- Added app/ui.py with a question form, readable answers, loading/error states,
+  and an incomplete-evidence notice. Sources are grouped by artifact;
+  identical passages are displayed once with their individual reference labels.
+- Added .streamlit/config.toml with the agreed dark palette and local binding.
+- FastAPI, Uvicorn, and Streamlit are declared in pyproject.toml and installed.
+  Import checks and pip check passed.
+- Validation: Ruff, 52 model tests, mocked API/CLI checks, and Streamlit
+  AppTest checks passed. Coverage included request validation, source text,
+  grouping, empty evidence, error handling, and resource cleanup.
+  The full test suite was not rerun.
+- The user confirmed the UI worked after applying the terminal settings below.
+  The specific cause of the earlier connection error was not isolated.
+
+### Local startup and next step
+
+- Start Docker Desktop, then run:
+  `docker compose up -d postgres qdrant`.
+- In each activated Git Bash terminal, from the project folder, apply:
+  `export SSL_CERT_FILE="$(pwd -W)/venv/Library/ssl/cert.pem"`.
+- In the Streamlit terminal, also apply:
+  `export EVIDENCEGRAPH_API_URL="http://127.0.0.1:8000"` and
+  `export NO_PROXY="localhost,127.0.0.1"`.
+- Start FastAPI:
+  `python -m uvicorn app.api:app --host 127.0.0.1 --port 8000`.
+- Start Streamlit in a second terminal:
+  `python -m streamlit run app/ui.py`.
+- Open http://127.0.0.1:8501. Neo4j is not used by this answer endpoint yet.
+- Next: Docker packaging with pinned BGE artifacts bundled during image build,
+  then verify the same flow through Compose before cloud deployment.
+- Grounding quality, evidence-sufficiency reporting, advanced retrieval,
+  graph/agent integration, and broader evaluation remain pending.
+
 ## 2026-12-02: Live command-line answers with verified source references
 
 - Working CLI flow: existing canonical PostgreSQL artifacts/evidence →

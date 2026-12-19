@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 2
 
+    conversation_context_max_tokens: int = Field(
+        default=8000,
+        gt=0,
+        description="Estimated conversation token budget using four characters per token",
+    )
+
     gemini_api_key: SecretStr | None = Field(default=None, repr=False)
     gemini_model: str | None = Field(default=None, min_length=1)
 

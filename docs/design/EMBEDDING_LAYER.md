@@ -2,34 +2,47 @@
 
 | Record field | Value |
 | --- | --- |
-| Status | BGE-small adapter and readiness command implemented; real CPU inference and offline cache loading verified. Indexing and deployment pending. |
-| Last updated | 2026-11-09 |
+| Status | BGE-small, source-aware chunking, Qdrant indexing, and PostgreSQL-verified semantic retrieval implemented. Fixture retrieval and the local answer flow have been demonstrated. Operational indexing workflows and application packaging remain deferred or pending. |
+| Last updated | 2026-12-20 |
 | Pending verification | Retrieval quality, comprehensive tokenizer/chunking cases, CPU latency/memory benchmarks, and container packaging |
 
 On 2026-11-09 the user selected `BAAI/bge-small-en-v1.5`, superseding the
-earlier Cohere choice. This update records the agreed design; it does not
-implement the switch. No further model substitution or silent fallback is
-approved. PostgreSQL remains authoritative; Qdrant is a derived retrieval index.
+earlier Cohere choice. That selection is now implemented in the working
+indexing and retrieval path. No further model substitution or silent fallback
+is approved. PostgreSQL remains authoritative; Qdrant is a derived retrieval index.
 
 ## Scope and existing code
 
-The repository already persists canonical artifacts and evidence in PostgreSQL.
-Chunk storage, Qdrant storage, and the indexing workflow are not implemented.
-The first increment implemented Cohere configuration, a separately testable
-Cohere adapter, local tokenizer loading, and an explicit compatibility probe.
-The Cohere adapter remains as historical code. The compatibility command now
-checks BGE using the configured pinned revision. BGEEmbeddingGateway is implemented in
-`app/models/bge_embeddings.py`, with 15 mocked cases in
-`tests/unit/models/test_bge_embeddings.py`. Sentence Transformers is declared
-in pyproject.toml. Dependency installation and real model loading are verified;
-the attempted manifest-based reinstall was blocked by network permissions.
-Container packaging remains pending.
+The implemented path is canonical PostgreSQL artifacts/evidence, source-aware
+chunks, local BGE embeddings, Qdrant references, and verified PostgreSQL passages.
+Chunks are recomputed in memory; there are no SQL chunk, embedding-cache, or
+indexing-workflow tables.
+
+| Component | Current implementation |
+| --- | --- |
+| Chunking | [ArtifactChunker](../../app/ingestion/chunking.py) privately parses source sections, preserves original offsets, and enforces the exact prefixed token budget. |
+| Embeddings | [BGEEmbeddingGateway](../../app/models/bge_embeddings.py) loads the pinned CPU model, formats queries, and validates normalized 384-dimensional vectors. |
+| Vector index | [QdrantVectorStore](../../app/storage/qdrant.py) validates collection compatibility, upserts deterministic point IDs, and searches canonical-reference payloads. |
+| Shared retrieval | [retrieve_passages](../../app/retrieval.py) reloads canonical text and verifies ownership, offsets, and hashes for both the CLI and API. |
+| Fixture ingestion | [ingest_fixtures](../../scripts/ingest_fixtures.py) uses existing canonical ingestion and persistence with per-artifact commits. |
+| Index/search command | [semantic_search](../../scripts/semantic_search.py) supports all/selected artifact indexing, queries, JSON terminal output, and optional answer generation. |
+| Readiness | [check_embedding_compatibility](../../scripts/check_embedding_compatibility.py) checks local prerequisites by default; explicit --live loads BGE and embeds synthetic document/query inputs. |
+
+The first Cohere increment remains as historical code, including
+`cohere_embeddings.py`, `local_tokenizer.py`, and legacy embedding settings.
+The active BGE path does not require a Cohere key or use its 1,024-dimensional
+setting. The `EmbeddingGateway` protocol defines document/query methods;
+current retrieval and vector storage are wired directly to the selected BGE adapter.
+Sentence Transformers is declared in pyproject.toml. Manifest-based dependency
+installation has since succeeded; the earlier blocked reinstall is a historical
+checkpoint. Application container packaging remains pending.
 
 The existing `VectorStore` protocol in `app/domain/interfaces.py` combines text
 input and vector-storage behavior. It has no explicit chunk upsert/deletion or
 embedding-cache contract. A separate EmbeddingGateway protocol now defines
-document/query embedding methods. Vector-storage contracts and SQL fields
-remain unfinished.
+document/query embedding methods. The concrete Qdrant adapter takes precomputed
+vectors; extending the generic protocol and defining the deferred SQL schemas
+remain separate work.
 
 Live Jira/GitHub fetching, the daily schedule, keyword search, reranking, and
 the LangGraph investigation agent remain separate work.
@@ -38,7 +51,7 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Implemented in the manual index/search path; retrieval deduplication remains deferred. |
 | Decision | Index both normalized artifact chunks and derived evidence. |
 | Rationale | Artifact passages retain context that extraction may miss; evidence provides focused, source-backed statements with canonical references. |
 | Alternatives | Evidence-only indexing reduces duplication but narrows coverage. Artifact-only indexing loses a direct retrieval path to evidence IDs. |
@@ -53,7 +66,7 @@ the LangGraph investigation agent remain separate work.
 | Input handling | Skip absent, null, or whitespace-only optional text. Preserve original passage text. Reject non-text section values rather than stringifying structured payloads; rich-text conversion requires a separate implementation. Reject sources outside Jira/GitHub. |
 | Evidence ownership | Require evidence to identify its owning artifact through location.artifact_id, matching the supplied artifact and source. Missing or conflicting ownership must produce an explicit error rather than guessed provenance. |
 | Verification | Check source boundaries, token limits, original-text preservation, and evidence ownership through the chunker's public API. Use focused correctness tests alongside implementation; do not require a separate section-extraction test layer before completing the working flow. |
-| Status | Agreed design; not implemented |
+| Status | Implemented in app/ingestion/chunking.py; fixture/tokenizer smoke checks passed. Comprehensive permanent chunking tests remain pending. |
 | Decision | Split artifacts by source structure first, such as descriptions and individual Jira comments. Split oversized sections at paragraph/sentence boundaries, falling back to token boundaries when necessary. Keep short evidence whole and split oversized evidence. Do not overlap unrelated sections/comments. |
 | Rationale | Preserve meaningful source boundaries while bounding input size. |
 | Alternatives | Fixed token windows ignore structure; embedding-based semantic splitting adds another model-dependent processing stage. |
@@ -63,7 +76,7 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Implemented by the chunker and BGE adapter; real-tokenizer boundary and fixture checks passed. The window/overlap choices remain evaluation baselines. |
 | Decision | Each fully encoded embedding input is at most 512 tokens using the selected BGE tokenizer, including its context prefix, any model instruction, and tokenizer-added special tokens. Split oversized input before encoding; do not silently truncate. Target 64 tokens of passage overlap between adjacent chunks within a section; the prefix is not part of overlap. Short standalone sections need no overlap. |
 | Rationale | An explicit starting budget balances local context and focused retrieval. This is an evaluation baseline, not a proven optimum. |
 | Alternatives | Smaller windows provide narrower results; larger windows retain more context but may combine several claims. |
@@ -73,27 +86,29 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Source/title/section prefixes and source-relative offsets implemented. The current vector payload does not include every planned filtering field. |
 | Decision | Embed source, artifact title, and section name for artifact chunks; use source, title, and evidence type for evidence. Preserve original passage text separately. Keep canonical IDs, URLs, authors, and timestamps in provenance and filtering metadata rather than requiring them in the prefix. |
 | Rationale | Short passages and comments benefit from artifact context. |
 | Alternatives | Content alone avoids repeated context but can be ambiguous; large metadata prefixes can dominate the passage. |
 | Tradeoffs | Title/type changes alter embedding input even when passage text is unchanged. Repeated prefixes can increase similarity between otherwise different passages and consume the 512-token budget. |
+| Current payload boundary | Qdrant stores canonical IDs, record_type, source_path, section_name, offsets, text_hash, and input_hash. URLs, authors, and timestamps remain in canonical data where supplied; metadata-filtered search is not implemented. |
 
 ## D05: Qdrant as a derived vector index
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Qdrant adapter and Compose service implemented. Canonical PostgreSQL hydration is implemented; SQL chunk/cache/workflow storage remains deferred. |
 | Decision | Use Qdrant for embeddings, canonical references, and filtering metadata. PostgreSQL owns source records, chunks, provenance, and workflow state. |
 | Rationale | A separate retrieval service can evolve independently of canonical persistence and follows the project's projection approach. |
 | Alternatives | pgvector would reduce service count and permit SQL joins and shared PostgreSQL transactions. |
 | Tradeoffs | Another service/container, synchronization path, and recovery mechanism. PostgreSQL and Qdrant do not share an atomic transaction. The design does not require duplicating the full evidence body in Qdrant. |
+| Current boundary | PostgreSQL owns canonical source text and evidence. Chunks are generated in memory, and Qdrant contains vectors and provenance references without passage bodies. The fuller SQL storage responsibilities in D13 remain a later design. |
 
 ## D06: One shared Qdrant collection
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Implemented with configurable collection evidencegraph_bge_small_v1 by default. Search is currently unfiltered top-k. |
 | Decision | Put artifact and evidence vectors in one collection, distinguished by `record_type`. Revisit separate collections if retrieval evaluation warrants it. |
 | Rationale | A common model/configuration permits combined retrieval with fewer collection-management paths. Type filters can support separate result quotas. |
 | Alternatives | Separate collections allow independent configuration and rebuilds, but require multi-collection retrieval and merging. |
@@ -103,23 +118,23 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | BGE adapter and readiness tooling implemented and verified with real CPU inference. Legacy Cohere settings remain; embedding-result caching and indexing are pending. |
+| Status | BGE adapter, readiness tooling, and manual indexing implemented. Real CPU inference, offline cache loading, and fixture retrieval were verified; embedding-result caching remains deferred. |
 | Decision | Generate embeddings locally with `BAAI/bge-small-en-v1.5`, behind a provider-independent interface. Batch inputs and reuse cached results. Cohere API access is no longer a prerequisite for the selected embedding path. |
 | Rationale | The user selected BGE-small after comparing open models for future Docker/ECR deployment. It supports the planned input budget while retaining a small model and 384-dimensional vectors, without hosted embedding quotas or per-request API charges. |
 | Alternatives | MiniLM-L6-v2 is a lightweight baseline but defaults to 256-token inputs. BGE-base uses more resources and 768-dimensional vectors. BGE-M3 adds multilingual/long-context support with greater resource needs. Cohere was previously chosen for an expected recurring evaluation allowance; hosted providers remain alternatives, not fallbacks. |
-| Tradeoffs | We own inference CPU/memory, model packaging, startup loading, dependency maintenance, and scaling. Local inference avoids sending text to an embedding API but does not make the complete application offline: the OpenAI LLM gateway remains separate. Docker image size and AWS compute costs still matter. |
+| Tradeoffs | We own inference CPU/memory, model packaging, startup loading, dependency maintenance, and scaling. Local inference avoids sending text to an embedding API but does not make the complete application offline: configured OpenAI or Gemini LLM calls remain separate. Docker image size and AWS compute costs still matter. |
 | Verification | Verify local loading and representative Jira/GitHub retrieval before claiming quality or deployment suitability. Measure CPU latency, throughput, peak memory, and startup time; no GPU requirement or AWS instance size is established yet. |
 
 ## D08: BGE-small model configuration
 
 | Field | Details |
 | --- | --- |
-| Status | Runtime choices and pinned revision implemented; real CPU inference verified. Retrieval evaluation pending. |
+| Status | Runtime choices, pinned revision, and live fixture retrieval implemented and verified. Broader retrieval evaluation and performance benchmarks remain pending. |
 | Decision | Use `BAAI/bge-small-en-v1.5` at revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` through Sentence Transformers on CPU, with 384-dimensional float vectors and cosine similarity. L2-normalize document and query embeddings. Use the same revision for both roles. Prepend `Represent this sentence for searching relevant passages: ` to queries only, exactly once; passages retain the D04 context prefix without that instruction. |
 | Rationale | BGE-small supports 512-token sequences and compact vectors, providing a local English retrieval candidate for Jira/GitHub text. Sentence Transformers provides a common model-loading and encoding interface. CPU execution establishes a deployment baseline without a GPU dependency. Normalization makes vector scaling consistent for cosine retrieval. Model-card guidance recommends query instructions for short-query-to-passage retrieval. |
 | Alternatives | MiniLM, BGE-base, and BGE-M3 remain evaluation alternatives. Direct Transformers inference, ONNX or other optimized runtimes, and GPU execution can be evaluated later. Query formatting without an instruction can also be evaluated; it is not an approved silent behavior change. |
-| Tradeoffs | Sentence Transformers adds inference dependencies and container size; CPU latency and throughput still require measurement. Normalization and instruction formatting must be included in cache fingerprints. The former `embed-v5.0-fast` / 1,024-dimensional Cohere configuration is superseded in design only. BGE needs matching collection dimensions and new cache fingerprints. Any previously generated vectors require re-embedding; equal vector length alone never establishes model compatibility. Model changes need a versioned reindexing plan. |
-| Verification | Real document/query inference produced finite 384-dimensional vectors with approximately unit L2 norm. Cached offline loading passed. Installed versions: Sentence Transformers 6.2.0, Transformers 5.22.2, PyTorch 2.15.0+cpu. Retrieval relevance and CPU latency/memory benchmarks remain pending; these checks do not establish production readiness. |
+| Tradeoffs | Sentence Transformers adds inference dependencies and container size; CPU latency and throughput still require measurement. Normalization and instruction formatting must be included in future cache fingerprints. The former `embed-v5.0-fast` / 1,024-dimensional Cohere configuration is superseded in the active path; its settings remain for historical code. BGE requires matching collection configuration. Any vectors from another model require re-embedding; equal vector length alone never establishes compatibility. Model changes need a versioned reindexing plan. |
+| Verification | Real document/query inference produced finite 384-dimensional vectors with approximately unit L2 norm. Cached offline loading passed. The 2026-11-09 checkpoint recorded Sentence Transformers 6.2.0, Transformers 5.22.2, and PyTorch 2.15.0+cpu. Subsequent fixture retrieval succeeded. Broader relevance evaluation and CPU latency/memory benchmarks remain pending; these checks do not establish production readiness. |
 
 ## D09: Model-matched local tokenizer
 
@@ -129,7 +144,7 @@ the LangGraph investigation agent remain separate work.
 | Decision | Count tokens locally using the tokenizer from the pinned BGE-small revision. Count the exact prefixed input with the special tokens and query instruction used by inference. Do not silently substitute another tokenizer. |
 | Rationale | Exact local counting avoids provider calls and protects the model's 512-token sequence limit. |
 | Alternatives | Word/character estimates or another model's tokenizer cannot enforce this limit. The earlier Cohere metadata/tokenizer-URL workflow is superseded. |
-| Tradeoffs | Existing local counting excludes model-added special tokens and cannot be assumed safe for BGE unchanged. Tokenizer/model artifacts and fingerprints must stay aligned. Prefixes, special tokens, and instructions reduce the passage budget. |
+| Tradeoffs | The active BGE adapter and chunker count model-added special tokens. The historical LocalTokenizer excludes them and is not used to enforce BGE limits. Tokenizer/model artifacts and fingerprints must stay aligned. Prefixes, special tokens, and instructions reduce the passage budget. |
 | Verification | Test the actual pinned tokenizer against inference encoding at and beyond 512 tokens, including prefixes and special tokens; prevent silent truncation. Keep the 64-token overlap as an evaluation baseline. |
 
 ## D18: Future Docker/ECR deployment considerations
@@ -147,37 +162,40 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Manual canonical ingestion and subsequent indexing implemented as separate commands. Coordinated graph/vector orchestration and scheduling remain deferred. |
 | Decision | Refresh embeddings as part of an offline ingestion run, after data is committed to PostgreSQL. The intended pipeline is source ingestion, canonical persistence, graph synchronization, and vector indexing. A daily trigger can be added later; no execution time or scheduler has been selected. |
 | Rationale | Match the user's periodic freshness needs without query-time or interactive ingestion latency. |
 | Alternatives | Immediate per-record indexing improves freshness but couples ingestion latency to embedding/vector services; a dedicated worker adds scheduling and operational complexity. |
 | Tradeoffs | Data is eventually consistent and may not be searchable until the indexing stage completes. Independent graph/vector failures must not imply canonical PostgreSQL rollback. Stage coordination still needs implementation. |
+| Current commands | Run python -m scripts.ingest_fixtures, then python -m scripts.semantic_search --index-all. Graph replay remains an explicit separate operation. Batch indexing is outside query handling; uncached BGE artifacts can still require downloads unless offline mode is explicitly enabled. |
 
 ## D11: Content-based IDs and incremental embedding reuse
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Deterministic occurrence/configuration/input identities implemented. Embedding-result cache and incremental inference reuse remain deferred. |
 | Decision | Identify chunks by content rather than chunk number alone. Track source ownership and occurrence/location separately enough to distinguish repeated passages. Fingerprint the exact embedding input and embedding configuration, including model revision, tokenizer identity, dimensions, document/query role, instruction formatting, and normalization policy. |
 | Rationale | Reuse unchanged embeddings even when content is reprocessed; identical text in different sources must retain its own provenance. |
 | Alternatives | Position-based IDs are simpler but shift after insertions; regenerating all embeddings wastes calls on unchanged inputs. |
-| Tradeoffs | Separate chunk occurrence identity, input fingerprint, and source version tracking are necessary. The precise ID encoding and duplicate-occurrence mapping are implementation details still to specify; content hashes alone do not identify where a passage came from. Changes to overlap or prefix can invalidate several inputs. Metadata-only changes need not generate new embeddings. |
+| Tradeoffs | Separate chunk occurrence identity, input fingerprint, and source version tracking are necessary; content hashes alone do not identify where a passage came from. Changes to overlap or prefix can invalidate several inputs. Avoiding inference for unchanged or metadata-only updates requires the deferred cache. |
+| Current encoding | UUID5 over canonical artifact/evidence IDs, source path, character offsets, exact embedding-input SHA-256, and model/revision/query-instruction/normalization metadata. Passage text has a separate SHA-256. Collection validation also enforces 384 dimensions and Cosine distance. Repeated unchanged upserts retain point IDs, but all selected inputs are re-embedded. |
 
 ## D12: Safe replacement and obsolete-vector cleanup
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Agreed later operational design; deferred beyond the initial working flow. |
 | Decision | For an updated artifact, calculate desired chunks, reuse unchanged embeddings, generate new/changed embeddings, and write desired points. Remove obsolete points only after replacement indexing succeeds. Track workflow success only after required cleanup succeeds. |
 | Rationale | Avoid deleting useful searchable content before replacement is ready. |
 | Alternatives | Delete-and-rebuild is simpler but can leave a retrieval gap; retaining every old vector creates stale results indefinitely. |
 | Tradeoffs | Partial runs may temporarily retain stale/duplicate results. Upload-then-delete is not an atomic publication mechanism. Retry/recovery must handle ambiguous network outcomes, repeated upserts, and cleanup failure. |
+| Current behavior | Upserts do not remove obsolete points. PostgreSQL hydration rejects stale text/input hashes; a stale match fails retrieval rather than being silently skipped or repaired. |
 
 ## D13: Separate PostgreSQL storage responsibilities
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Agreed later operational design; deferred. No chunk, embedding-cache, or indexing-workflow SQL tables exist. |
 | Decision | Use separate tables for chunks/provenance, reusable embedding cache, and per-artifact workflow status/retry information. PostgreSQL owns the complete pending/succeeded/failed workflow; Qdrant metadata describes stored vectors. |
 | Rationale | Failures can occur before a Qdrant point exists or while Qdrant is unavailable. Independent chunk/cache/workflow updates avoid repeated API work. |
 | Alternatives | One combined table reduces table count but mixes lifecycles; Qdrant-only workflow status cannot reliably represent pre-upload failures. |
@@ -187,7 +205,7 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Agreed later operational design; deferred. No durable indexing workflow state is implemented. |
 | Decision | Track success/failure and retry scheduling for an artifact as a unit, including all its artifact chunks and derived evidence. Persist chunk fingerprints/cache entries so retries can reuse successful work. Reports identify the failed stage and affected chunks/evidence. |
 | Rationale | Matches the user's requested source-record level of tracking without forcing successful chunks to be re-embedded. |
 | Alternatives | Independent chunk/evidence workflow states offer finer control but add more state transitions and retry scheduling. |
@@ -197,17 +215,17 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Agreed later operational design; deferred. Current indexing stops on failure and has no automatic indexing retries. |
 | Decision | Continue other artifacts when one fails. Allow one initial attempt plus three automatic retries, with a fixed one-second delay, for every error. After exhaustion, record the failure and leave it eligible for the next run. Reuse completed work, including cached embeddings after Qdrant write failures. |
-| Rationale | Simple, predictable behavior selected by the user for the current testing workload; one artifact must not block the rest of the run. |
+| Rationale | Simple, predictable behavior selected for the future testing runner; one artifact should not block the rest of that runner's work. |
 | Alternatives | Stop immediately, retry transient errors only, or use exponential backoff with jitter and provider-directed delays. |
-| Tradeoffs | Retrying invalid input or authentication failures wastes attempts. One-second retries may repeatedly hit rate limits; lack of jitter can synchronize clients. This is a deliberate current choice, not production retry guidance. Avoid stacking automatic SDK retries on top of the agreed four-attempt policy. Retry bookkeeping must distinguish a new scheduled run from an in-run attempt. |
+| Tradeoffs | Retrying invalid input or authentication failures wastes attempts. One-second retries may repeatedly hit rate limits; lack of jitter can synchronize clients. This remains a deferred testing-runner choice, not production retry guidance. Avoid stacking automatic SDK retries on top of the agreed four-attempt policy when implemented. Retry bookkeeping must distinguish a new scheduled run from an in-run attempt. |
 
 ## D16: JSON report at run completion and short terminal summary
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Saved detailed reports and workflow reporting are deferred. Current commands print sanitized JSON results/errors to stdout without saving report files. |
 | Decision | Save one detailed JSON report at run completion. Print a short terminal summary with counts and report path. Include artifact IDs, work reused or generated, failures, stage/error reasons, attempts, and deferred work. |
 | Rationale | JSON supports later automation; terminal output stays readable. |
 | Alternatives | Markdown, both formats, or a continuously updated report. |
@@ -217,7 +235,7 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Agreed design; not implemented |
+| Status | Agreed later operational design; deferred. Current commands return 0 on successful completion and 1 on failure; no mixed-success continuation policy is implemented. |
 | Decision | Exit successfully when at least one artifact completes, including mixed-success runs. No-work runs also succeed. Return failure when every attempted artifact fails or the run cannot start. Exhausted artifacts remain retryable next run. |
 | Rationale | User chose reports and terminal counts to surface partial failures. |
 | Alternatives | A nonzero exit for any failure makes scheduler alerts stricter. |
@@ -237,6 +255,63 @@ Do not claim those capabilities are implemented in the initial working path.
 Preserve provenance, enforce token limits, use deterministic vector identities,
 and surface failures from the start. Database schema changes still require
 separate approval.
+
+### Current implementation checkpoint (2026-12-20)
+
+- The local fixture path reaches answers through the CLI, FastAPI, and
+  Streamlit. The API and CLI share app/retrieval.py; Neo4j is not part of
+  the semantic answer request path.
+- Recorded fixture verification processed 11 synthetic artifacts: four Jira
+  tickets and seven GitHub PRs, producing 37 events and 27 evidence records.
+  The fixture/indexing run produced 49 passages and confirmed 49 Qdrant points.
+  Repeating ingestion left canonical row counts unchanged.
+- The three added scenarios cover multiple implementation PRs with a partial
+  rollout, an incident resolved by rollback, and a proposal closed unmerged.
+  Recorded retrieval checks found the expected artifacts at limit 15. The
+  UI uses limit 5; those checks do not establish completeness at every limit.
+- The 2026-12-20 audit passed 156 tests under tests/unit and five mocked
+  tests under tests/storage. These are not a fresh run of the live integration
+  suite. Project-wide Ruff still reports 17 pre-existing issues.
+- BGE and readiness have permanent mocked model tests. Chunking, Qdrant,
+  shared retrieval, and CLI behavior have been checked through inline/mock
+  and live smoke checks; dedicated permanent tests for those modules remain
+  absent. Do not describe smoke checks as committed pytest coverage.
+- The default readiness check only checks import availability and reports
+  compatible=null. Explicit --live is required to load the model and verify
+  synthetic document/query inference; it can download uncached artifacts.
+
+### Current settings and commands
+
+| Setting | Current default / behavior |
+| --- | --- |
+| BGE model | BAAI/bge-small-en-v1.5; fixed by the adapter |
+| BGE_MODEL_REVISION | 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a |
+| QDRANT_URL | http://127.0.0.1:6333 |
+| QDRANT_COLLECTION | evidencegraph_bge_small_v1 |
+| QDRANT_TIMEOUT_SECONDS | 30 seconds |
+| Collection compatibility | 384 dimensions, Cosine distance, and exact model/revision/query-instruction/normalization metadata |
+| Legacy embedding settings | COHERE_API_KEY, EMBEDDING_MODEL, EMBEDDING_DIMENSIONS, and EMBEDDING_TIMEOUT_SECONDS belong to the retained Cohere adapter; they do not configure BGE. |
+
+```bash
+python -m scripts.check_embedding_compatibility
+python -m scripts.ingest_fixtures
+python -m scripts.semantic_search --index-all
+python -m scripts.semantic_search --query "Which PR fixes PAY-1842?"
+python -m scripts.semantic_search --query "Which PR fixes PAY-1842?" --answer
+```
+
+`--index-artifact` can be repeated to index selected canonical artifact IDs.
+Indexing accumulates the selected chunks and sends one embedding/upsert batch;
+it has no automatic per-artifact continuation, retry, or cache reuse. A wholly
+empty discovery without a query reports zero work successfully; selected data
+with no supported text is an explicit indexing error.
+
+Queries retrieve original passage text from PostgreSQL. Any invalid ownership,
+offset, or hash fails retrieval; there is no stale-match skipping/refill.
+Artifact and evidence text can duplicate each other in top-k results. No
+metadata filters, keyword/graph fusion, reranker, or relevance threshold are
+implemented. The separate estimated conversation budget does not change the
+exact 512-token BGE query/input limit.
 
 ### BGE adapter checkpoint (2026-11-09)
 
@@ -283,14 +358,25 @@ existing Cohere code, not the selected BGE implementation or its prerequisites.
 | Validation | Full suite: 184 tests passed, including live PostgreSQL/Neo4j tests and 28 added embedding checks. Ruff and targeted Mypy passed. Both database containers healthy. |
 | Remaining work | Verify real model/tokenizer access; implement chunking, chunk/cache/workflow schemas, Qdrant adapter, and batch runner/reporting. |
 
-1. Implement and verify the local BGE adapter and matching tokenizer using the approved D08 Sentence Transformers CPU runtime, normalized vectors, and query-only instruction, replacing the Cohere-specific readiness path. Select and pin the exact model revision and compatible dependency versions during implementation.
-2. Define domain/contracts and implement deterministic source-aware chunking.
-3. Add reviewed SQL schemas for chunks, embedding cache, and artifact workflow.
-4. Implement provider-independent embeddings and Qdrant storage/search adapters.
-5. Implement batch orchestration, bounded retries, cleanup, and JSON reporting.
-6. Validate retrieval relevance and failure recovery before declaring completion.
+### Remaining implementation order
 
-Tests must cover prefix- and special-token-inclusive limits without truncation,
+The earlier schema-first sequence is superseded by the working-flow-first
+delivery intent. The D01-D11 core described above is implemented; partial
+operational decisions remain explicitly deferred.
+
+1. Package the application and pinned BGE model/tokenizer artifacts during
+   image build, then verify the same fixture question through local Compose.
+2. Verify offline model loading, container startup, volumes, and source
+   traceability before an explicitly approved ECR/cloud deployment.
+3. Expand retrieval and groundedness evaluation, including top-k duplication,
+   incomplete multi-PR evidence, stale indexes, and query-token limits.
+4. Introduce reviewed chunk/cache/workflow schemas, incremental inference
+   reuse, safe cleanup, retry orchestration, and saved reports only when a
+   concrete requirement justifies that later increment.
+
+Current correctness checks cover prefix- and special-token-inclusive limits
+without truncation and source traceability through the working fixture path.
+Broader permanent tests and future operational tests must cover
 finite 384-dimensional vectors, BGE query/passage formatting, overlap, repeated content,
 stable fingerprints, unchanged-input cache reuse, metadata-only updates, removed
 chunks/evidence, partial uploads/cleanup failures, process recovery, retry counts,
@@ -303,9 +389,11 @@ Source/evidence lineage also needs checking against actual code: domain evidence
 permits an absent `location.artifact_id`. Do not assume every stored evidence item
 already has the mandatory artifact relationship the indexing workflow needs.
 
-The collection name, exact ID/schema encoding, report location, and schedule are
-not decided by this record. Resolve them transparently within the agreed scope;
-material deviations need an updated decision and appropriate authorization.
+The default collection name and current point-ID encoding are implemented as
+documented above. SQL chunk/cache/workflow fields, saved report location and
+retention, and scheduling remain undecided. Resolve them transparently within
+the agreed scope; material deviations need an updated decision and appropriate
+authorization.
 
 ## References
 
@@ -330,6 +418,7 @@ Recheck mutable provider capabilities and terms before implementing adapters.
 
 | Date | Change | Reason |
 | --- | --- | --- |
+| 2026-12-20 | Reconciled BGE chunking, Qdrant storage/identities, shared PostgreSQL hydration, CLI commands, settings, and recorded fixture verification with the code; marked operational cache/workflow/retry/cleanup/reporting decisions deferred and packaging pending | Repository-wide audit found current statuses still described the 2026-11-09 pre-indexing checkpoint. Preserve historical milestones while distinguishing implemented behavior from later designs. |
 | 2026-11-09 | Kept section extraction private to the chunker and prioritized a working chunk-to-search path before cache/workflow complexity | User requested clean modular implementation without unnecessary intermediate layers or test scaffolding |
 | 2026-11-09 | Specified initial source-section mapping, text validation, and evidence ownership for D02 | Ground chunking in existing connector fields and prevent invented content or ambiguous provenance |
 | 2026-11-09 | Recorded pinned BGE revision, dependency verification, readiness migration, real/offline inference, token-boundary smoke checks, and dimension-method update | Reflect verified behavior without claiming retrieval quality, indexing, or Docker completion |

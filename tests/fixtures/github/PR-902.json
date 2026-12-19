@@ -1,0 +1,25 @@
+{
+  "id": 184902,
+  "number": 902,
+  "title": "Deduplicate repeated payment capture webhooks in the payment worker",
+  "body": "Addresses the worker portion of PAY-1901. Repeated delivery of the same payment.captured webhook previously caused the worker to apply payment side effects more than once.\n\nRecord the webhook event ID in the same database transaction as the payment update. Repeated deliveries of an already processed event are acknowledged without repeating the update. A failed transaction does not mark the event as processed, allowing a subsequent retry.\n\nValidation: staging checks passed for repeated webhook delivery and transaction rollback followed by redelivery. These checks demonstrate worker deduplication in staging, not production.\n\nDeployment update: PR #902 merged on December 8, 2026 at 11:00 UTC. Release payment-worker-2026.12.08-rc1 was deployed to staging that day at 16:00 UTC. Production rollout is pending database migration approval and an on-call rollout window. There is no production deployment confirmation for this worker change.\n\nScope boundary: API request idempotency is handled by https://github.com/acme/payments-api/pull/901. That API change is already in production, but it does not prevent duplicate webhook processing by the production worker. PAY-1901 remains incomplete until the worker production rollout and broader concurrency regression validation are complete.",
+  "state": "closed",
+  "merged": true,
+  "merged_at": "2026-12-08T11:00:00Z",
+  "closed_at": "2026-12-08T11:00:00Z",
+  "created_at": "2026-12-06T14:00:00Z",
+  "updated_at": "2026-12-09T08:45:00Z",
+  "html_url": "https://github.com/acme/payment-worker/pull/902",
+  "user": {
+    "login": "bob-rao"
+  },
+  "base": {
+    "ref": "main",
+    "repo": {
+      "full_name": "acme/payment-worker"
+    }
+  },
+  "head": {
+    "ref": "fix/deduplicate-payment-webhooks"
+  }
+}

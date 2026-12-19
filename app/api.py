@@ -14,6 +14,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.answering import AnswerGenerationError, GroundedAnswer, generate_answer
 from app.config import get_settings
+from app.conversation import (
+    ConversationContext,
+    estimate_context_tokens,
+    resolve_question,
+)
 from app.models.bge_embeddings import BGEEmbeddingError, BGEEmbeddingGateway
 from app.models.factory import create_llm_gateway
 from app.models.gemini_gateway import GeminiGatewayError
@@ -28,12 +33,13 @@ from app.storage.repositories import (
 
 
 class AskRequest(BaseModel):
-    """A question and the maximum number of passages to retrieve."""
+    """A question, optional conversation context, and retrieval limit."""
 
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(min_length=1, max_length=5000, strict=True)
     limit: int = Field(default=5, ge=1, le=20, strict=True)
+    context: ConversationContext | None = None
 
     @field_validator("question")
     @classmethod
@@ -101,11 +107,56 @@ def health() -> dict[str, str]:
 def ask(body: AskRequest, request: Request) -> GroundedAnswer:
     """Retrieve verified passages and generate an answer with source references."""
     state = request.app.state
+    question = body.question
+    context = body.context if body.context is not None else ConversationContext()
+    max_tokens = state.settings.conversation_context_max_tokens
+    if estimate_context_tokens(question, context) > max_tokens:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Conversation exceeds the context budget; "
+                "shorten the question or start a new chat"
+            ),
+        )
+
+    if context.original_question is not None or context.recent_turns:
+        try:
+            with create_llm_gateway(state.settings) as gateway:
+                resolution = resolve_question(
+                    question,
+                    context,
+                    gateway,
+                    max_tokens=max_tokens,
+                )
+        except (GeminiGatewayError, LLMGatewayError):
+            raise HTTPException(
+                status_code=502,
+                detail="The follow-up question could not be resolved",
+            ) from None
+        except (httpx.HTTPError, OSError, ValueError):
+            raise HTTPException(
+                status_code=503,
+                detail="Question resolution is unavailable or incorrectly configured",
+            ) from None
+
+        if resolution.clarification is not None:
+            return GroundedAnswer(
+                answer=resolution.clarification,
+                insufficient_evidence=True,
+                citations=[],
+            )
+        if resolution.question is None:
+            raise HTTPException(
+                status_code=502,
+                detail="Question resolution returned an invalid result",
+            )
+        question = resolution.question
+
     try:
         # Serialize retrieval around the shared CPU model.
         with state.retrieval_lock:
             passages = retrieve_passages(
-                body.question,
+                question,
                 embedding=state.embedding,
                 store=state.store,
                 artifacts=state.artifacts,
@@ -131,11 +182,11 @@ def ask(body: AskRequest, request: Request) -> GroundedAnswer:
         ) from None
 
     if not passages:
-        return generate_answer(body.question, [])
+        return generate_answer(question, [])
 
     try:
         with create_llm_gateway(state.settings) as gateway:
-            return generate_answer(body.question, passages, gateway)
+            return generate_answer(question, passages, gateway)
     except (AnswerGenerationError, GeminiGatewayError, LLMGatewayError):
         raise HTTPException(
             status_code=502,

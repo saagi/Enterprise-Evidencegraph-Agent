@@ -1,0 +1,16 @@
+{
+  "id": 184905,
+  "number": 905,
+  "title": "Revert inventory cache change to restore checkout latency",
+  "body": "Resolves ORD-2204 by reverting https://github.com/acme/order-service/pull/904 and restoring the previous inventory lookup path. This is a rollback, not a replacement cache optimization.\n\nTracing identified serial cache-miss handling in PR #904 as the cause of request-worker blocking. The earlier hypothesis of inventory-provider slowness was rejected because provider latency was unchanged.\n\nPR #905 merged on December 11, 2026 at 08:00 UTC. Release order-service-2026.12.11.1 containing this rollback was deployed to production at 08:30 UTC. Checkout p95 returned from 8.2 seconds to the 2.4-second baseline by 08:50 UTC. Monitoring remained stable through 09:15 UTC.\n\nThe production incident is resolved through rollback. An improved inventory cache design still requires separate implementation and validation; this PR does not deliver that future optimization.",
+  "state": "closed",
+  "merged": true,
+  "merged_at": "2026-12-11T08:00:00Z",
+  "closed_at": "2026-12-11T08:00:00Z",
+  "created_at": "2026-12-10T12:45:00Z",
+  "updated_at": "2026-12-11T09:20:00Z",
+  "html_url": "https://github.com/acme/order-service/pull/905",
+  "user": { "login": "taylor-morgan" },
+  "base": { "ref": "main", "repo": { "full_name": "acme/order-service" } },
+  "head": { "ref": "revert/inventory-cache-checkout-regression" }
+}

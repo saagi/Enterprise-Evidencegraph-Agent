@@ -3,6 +3,22 @@
 PostgreSQL owns canonical entities and relationships. Neo4j is a rebuildable
 projection. PostgreSQL and Neo4j do not share an atomic transaction.
 
+## Current application boundary
+
+Graph persistence, replay, and one-hop traversal are implemented components.
+The current CLI, FastAPI, and Streamlit answer flow retrieves verified passages
+through PostgreSQL and Qdrant; it does not invoke Neo4j traversal.
+
+`python -m scripts.ingest_fixtures` uses deterministic entity resolution and
+event/evidence extraction. It disables LLM relationship extraction and does not
+configure post-commit graph projection. Fixture ingestion commits each artifact
+separately; it does not create semantic relationship edges for the sample data.
+
+`scripts.sync_graph` projects canonical entities and relationships already stored
+in PostgreSQL. Replay does not infer new relationships from textual references.
+Entity resolution requires referenced entities to exist at processing time, so
+forward references can remain unresolved on the first fixture-loading pass.
+
 ## Initialize and replay
 
 From the repository root, using the project's Python environment:

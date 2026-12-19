@@ -1,288 +1,332 @@
 # Enterprise EvidenceGraph Agent
 
-**An evidence-grounded AI investigation system for enterprise engineering workflows.**
+**Evidence-grounded engineering investigations across Jira and GitHub.**
 
 [![Python](https://img.shields.io/badge/Python-3.12-blue)](https://www.python.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791)](https://www.postgresql.org/)
-[![Status](https://img.shields.io/badge/Status-Active%20Development-orange)](#project-status)
+[![Status](https://img.shields.io/badge/Status-Local%20demo%20working-orange)](#project-status)
 
-> **Project status:** Work in progress. The domain model, Jira/GitHub normalization, artifact processing, PostgreSQL persistence layer, and initial tests are implemented. The end-to-end investigation agent, graph/vector retrieval, API, and evaluation framework are planned or in progress—not yet production-ready.
+## Project status
 
-## Overview
+Last reviewed: 2026-12-20.
 
-Engineering decisions are scattered across issue trackers, pull requests, comments, and documentation. Answering a seemingly simple question—*“What is the status of this incident, and was the fix actually implemented?”*—often requires checking multiple systems and reconciling conflicting signals.
+The local fixture-to-chat flow works: ingestion into PostgreSQL, BGE embeddings,
+Qdrant retrieval, canonical passage verification, OpenAI/Gemini answer generation,
+FastAPI, and a dark Streamlit interface with temporary multi-turn conversations.
 
-**Enterprise EvidenceGraph Agent** is designed to ingest engineering artifacts, preserve their provenance, extract structured evidence and relationships, and support grounded investigations across sources.
+The user verified the local browser flow. Docker application packaging and cloud
+deployment are next. Broad evaluation, hybrid retrieval, graph investigation,
+reranking, and LangGraph remain pending; the project is not production-ready.
 
-The initial vertical slice focuses on **Jira and GitHub** using a synthetic payments-service scenario. It deliberately distinguishes facts such as:
+The delivery priority is a simple deployed end-to-end demonstration before
+additional subsystems or operational complexity. See [AGENTS.md](AGENTS.md).
 
-- A Jira issue being **In Progress**
-- A related GitHub pull request being **merged**
-- A fix being **deployed** (which must not be inferred from a merge alone)
+## What it does
 
-The goal is to provide answers that are traceable to source evidence, aware of timestamps, and explicit about uncertainty.
+- Normalize supplied Jira tickets and repository-scoped GitHub PR records.
+- Preserve canonical artifacts, entities, events, evidence, and relationships.
+- Split source text into provenance-preserving passages and embed them locally.
+- Retrieve vector matches, reload their original PostgreSQL passages, and check
+  ownership, offsets, and content/input hashes before generation.
+- Answer questions with separate source references and expandable evidence.
+- Resolve follow-ups such as "When was it merged?" using bounded conversation
+  context, then retrieve fresh evidence for the new answer.
+- Ask for clarification when a follow-up is ambiguous.
+
+The connectors currently normalize supplied records; they do not fetch live
+Jira or GitHub data. Historical answers help resolve references but do not become
+authoritative evidence. A merged PR is not proof of production deployment.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    J[Jira] --> C[Source connectors]
-    G[GitHub] --> C
-    C --> A[Canonical artifacts]
-    A --> P[Artifact processor]
-    P --> ER[Entity identification and resolution]
-    P --> EV[Event and evidence extraction]
-    P --> RR[Relationship candidate extraction]
-    ER --> DB[(PostgreSQL)]
-    EV --> DB
-    RR --> DB
-    DB -->|Post-commit projection / replay| NG[(Neo4j graph)]
-    DB -. Planned .-> VX[(Qdrant vectors + BM25)]
-    NG -. Planned .-> AG[LangGraph investigation agent]
-    VX -. Planned .-> AG
-    AG -. Planned .-> API[FastAPI / grounded answers]
+    F[Synthetic Jira/GitHub fixtures] --> I[Canonical ingestion and processing]
+    I --> PG[(PostgreSQL: source of truth)]
+    PG --> C[Source-aware chunks]
+    C --> B[Local pinned BGE-small]
+    B --> Q[(Qdrant: derived vectors)]
+    U[Streamlit chat] --> API[FastAPI /ask]
+    API --> R[Resolve follow-up when context is present]
+    R --> S[Semantic query]
+    Q --> S
+    S --> V[Verify original passages]
+    PG --> V
+    V --> A[Configured LLM answer with source references]
+    A --> U
+    PG -. Optional implemented replay .-> N[(Neo4j projection)]
+    N -. Future integration .-> H[Hybrid retrieval and LangGraph]
+    Q -. Future integration .-> H
 ```
 
-**Design principle:** Separate deterministic ingestion and validation from probabilistic LLM interpretation. An LLM may propose a semantic relationship, but the system should validate identifiers, provenance, and supported claims before persisting or using it.
-
-## Core concepts
-
-| Concept | Purpose |
-|---|---|
-| **Canonical Artifact** | Normalized representation of a Jira issue or GitHub pull request |
-| **Entity** | Identifiable object, such as a Jira ticket or repository-scoped PR |
-| **Relationship** | Typed connection between entities, with confidence and provenance |
-| **Event** | Timestamped change, such as issue creation or PR merge |
-| **Evidence** | Source-backed claim with timestamp and location |
-| **Investigation** | Planned multi-step retrieval and synthesis over evidence and relationships |
-
-## Current implementation
-
-- **Typed domain models** with Pydantic for artifacts, entities, relationships, events, and evidence.
-- **Jira and GitHub connectors** that normalize source records into canonical artifacts.
-- **Entity identification and resolution** with deterministic identifier matching and repository-aware GitHub PR IDs.
-- **Event and evidence extraction** from supported Jira and GitHub artifact fields.
-- **Optional LLM-assisted relationship extraction** with deterministic validation of resolved targets.
-- **Ingestion orchestrator** that creates or updates a primary entity before processing its artifact.
-- **PostgreSQL storage** using SQLAlchemy 2, psycopg, JSONB, and conflict-aware upserts.
-- **Atomic ingestion persistence** for artifacts, entities, events, evidence, and validated relationships.
-- **Neo4j projection** with canonical IDs, idempotent entities/edges, and one-hop neighbors.
-- **Replay and recovery** from committed PostgreSQL data, with optional post-commit projection.
-- **Unit and live integration tests** covering PostgreSQL/Neo4j rollback, retries, and concurrency.
-
-Graph setup, ingestion wiring, PR resolution rules, and recovery limits are documented
-in [Graph persistence and recovery](docs/GRAPH_PERSISTENCE.md).
-
-### Planned next
-
-1. Add vector embeddings, Qdrant, BM25, hybrid retrieval, and reranking.
-2. Build a LangGraph investigation workflow with evidence validation and conflict handling.
-3. Expose investigation endpoints through FastAPI.
-4. Evaluate retrieval quality, temporal correctness, groundedness, latency, and cost.
-
-Slack ingestion, autonomous actions, and cloud-scale deployment are **outside the initial V1 scope**.
+PostgreSQL owns canonical data. Neo4j projection and one-hop traversal exist as
+separate capabilities; the current answer endpoint uses PostgreSQL and Qdrant.
+The fixture loader does not invoke relationship LLM extraction or graph replay.
 
 ## Technology stack
 
-| Layer | Technology |
-|---|---|
-| Language | Python 3.12 |
-| Data validation | Pydantic |
-| Structured storage | PostgreSQL 16, SQLAlchemy 2, psycopg |
-| LLM integration | Provider-independent gateway; OpenAI implementation |
-| Testing | pytest |
-| Local infrastructure | Docker Compose |
-| Graph storage | Neo4j 5 Community |
-| Semantic search *(planned)* | Qdrant, embeddings |
-| Keyword retrieval *(planned)* | BM25 |
-| Agent orchestration *(planned)* | LangGraph |
-| API *(planned)* | FastAPI |
+| Layer | Current technology |
+| --- | --- |
+| Language and validation | Python 3.12, Pydantic |
+| Canonical storage | PostgreSQL 16, SQLAlchemy, psycopg |
+| Graph projection | Neo4j 5 Community |
+| Embeddings | Sentence Transformers, CPU BGE-small, normalized 384-dimensional vectors |
+| Semantic retrieval | Qdrant |
+| LLM integration | Provider-independent structured gateway; OpenAI and Gemini |
+| API and interface | FastAPI, Uvicorn, Streamlit |
+| Verification | pytest, Ruff, Mypy configuration |
+| Local infrastructure | Docker Compose for PostgreSQL, Neo4j, and Qdrant |
+| Planned | BM25/hybrid retrieval, reranking, LangGraph, application containers |
 
 ## Repository structure
 
 ```text
-enterprise-evidencegraph-agent/
-├── app/
-│   ├── domain/
-│   │   ├── models.py
-│   │   ├── interfaces.py
-│   │   ├── entity_registry.py
-│   │   └── services.py
-│   ├── ingestion/
-│   │   ├── connectors.py
-│   │   ├── processor.py
-│   │   └── orchestrator.py
-│   ├── models/
-│   │   ├── gateway.py
-│   │   └── openai_gateway.py
-│   ├── storage/
-│   │   ├── postgres.py
-│   │   ├── schema.py
-│   │   └── repositories.py
-│   └── config.py
-├── tests/
-│   ├── fixtures/
-│   │   ├── jira/
-│   │   └── github/
-│   ├── unit/
-│   └── integration/
-├── docker-compose.yml
-├── pyproject.toml
-├── .env.example
-└── README.md
+app/
+  api.py                 # HTTP orchestration and application resources
+  ui.py                  # Streamlit session chat and evidence display
+  conversation.py        # Context budgeting and follow-up resolution
+  answering.py           # Grounded answers and source references
+  retrieval.py           # Shared search and canonical passage verification
+  config.py
+  domain/                # Models, interfaces, identity, extraction services
+  ingestion/             # Connectors, processor, persistence, chunking
+  models/                # LLM gateways, BGE, historical Cohere/tokenizer code
+  storage/               # PostgreSQL, Neo4j, graph replay, Qdrant
+scripts/
+  ingest_fixtures.py
+  semantic_search.py
+  check_embedding_compatibility.py
+  check_gemini_api.py
+  init_relationship_storage.py
+  sync_graph.py
+tests/
+  fixtures/              # Four Jira tickets and seven GitHub PRs
+  unit/
+  integration/
+  storage/               # Additional mocked Neo4j connection tests
+  diagnostics/
+.streamlit/config.toml   # Dark palette and local interface binding
+docs/                   # Context, progress, deployment, design records
+docker-compose.yml
+pyproject.toml
 ```
 
-The structure above represents the current development layout; planned services will be added incrementally.
+## Run the local demonstration
 
-## Getting started
+Commands below use Bash/Git Bash from the project root. Docker Desktop or
+Docker Engine with Compose must be running.
 
-### Prerequisites
+### 1. Python environment and dependencies
 
-- Python **3.12**
-- Docker Desktop (or Docker Engine with Compose)
-- Git
-
-### 1. Clone and create an environment
+Use Python 3.12. For a new standard virtual environment:
 
 ```bash
-git clone https://github.com/<your-username>/enterprise-evidencegraph-agent.git
-cd enterprise-evidencegraph-agent
 python -m venv venv
-```
-
-Activate the environment:
-
-**Windows / Git Bash**
-
-```bash
+# Windows / Git Bash:
 source venv/Scripts/activate
+# macOS / Linux instead:
+# source venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
 
-**macOS / Linux**
+This existing Windows workspace uses a Conda prefix named venv. After
+initializing Conda in the shell, activate that environment with
+`conda activate ./venv` instead of the standard-venv activation command.
 
-```bash
-source venv/bin/activate
-```
+Dependencies are declared in pyproject.toml. An editable install can regenerate
+tracked .egg-info metadata.
 
-Install the project and its dependencies from `pyproject.toml`:
+### 2. Configure the environment
 
-```bash
-python -m pip install -e .
-```
-
-### 2. Configure environment variables
-
-Copy the template to `.env` and configure any required application settings. For local PostgreSQL:
+Copy .env.example to .env and configure your local values. PostgreSQL's local
+Compose defaults use:
 
 ```dotenv
 DATABASE_URL=postgresql+psycopg://evidencegraph:evidencegraph@127.0.0.1:5432/evidencegraph
 ```
 
-The credentials above are **local development defaults only**. Never use them for a public deployment. Keep `.env` out of Git.
+Select the answer provider explicitly when using Gemini:
 
-### 3. Start PostgreSQL
+```dotenv
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your-private-key
+GEMINI_MODEL=your-supported-structured-output-model
+```
+
+Replace the placeholders with your account's actual values. Local development
+checks succeeded with gemini-3.5-flash-lite; availability and quota depend on
+the provider and project. OpenAI remains the code default and uses LLM_API_KEY
+and LLM_MODEL. Credentials stay on the server and must not be committed.
+
+Relevant optional settings include QDRANT_URL, QDRANT_COLLECTION,
+BGE_MODEL_REVISION, and CONVERSATION_CONTEXT_MAX_TOKENS. The latter defaults to
+8,000 estimated tokens, measured as serialized conversation characters divided
+by four and rounded upward.
+
+The UI reads EVIDENCEGRAPH_API_URL from its process environment, defaulting to
+http://127.0.0.1:8000. It does not automatically load that variable from .env.
+
+### 3. Start storage and initialize the schema
 
 ```bash
-docker compose up -d postgres
+docker compose up -d postgres qdrant
 docker compose ps
 ```
 
-Wait until the PostgreSQL container reports **healthy**.
-
-### 4. Initialize tables
-
-From the repository root:
+After PostgreSQL is available, initialize a new local schema:
 
 ```bash
-python -c "from app.storage.postgres import PostgresDatabase; from app.storage.schema import Base; db = PostgresDatabase('postgresql+psycopg://evidencegraph:evidencegraph@127.0.0.1:5432/evidencegraph'); Base.metadata.create_all(db.engine); print('Tables created'); db.dispose()"
+python - <<'PY'
+import os
+from dotenv import dotenv_values
+from app.storage.postgres import PostgresDatabase
+from app.storage.schema import Base
+
+database_url = os.getenv("DATABASE_URL") or dotenv_values(".env").get("DATABASE_URL")
+if not database_url:
+    raise SystemExit("Set DATABASE_URL before initializing the schema")
+database = PostgresDatabase(database_url)
+try:
+    Base.metadata.create_all(database.engine)
+finally:
+    database.dispose()
+PY
 ```
 
-Verify the schema:
+This is a development bootstrap, not a migration framework. On an existing
+database, `python -m scripts.init_relationship_storage` creates only the additive
+relationships table. Neo4j is optional for the current answer flow; see
+[graph setup and recovery](docs/GRAPH_PERSISTENCE.md).
+
+### 4. Prepare BGE and load the fixtures
 
 ```bash
-docker compose exec postgres psql -U evidencegraph -d evidencegraph -c "\dt"
+python -m scripts.check_embedding_compatibility --live
+python -m scripts.ingest_fixtures
+python -m scripts.semantic_search --index-all
 ```
 
-Expected tables: `artifacts`, `entities`, `events`, `evidence`, `relationships`.
+The live readiness command loads the pinned BGE revision and may download
+uncached artifacts. Without --live, it checks prerequisite imports only.
 
-For an existing database, initialize the additive relationship table with
-`python -m scripts.init_relationship_storage`. Run `python -m scripts.sync_graph`
-to initialize graph constraints and replay canonical records into Neo4j.
+BGE uses revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`, CPU inference,
+and at most 512 tokens per embedding input including prefixes and special tokens.
+Runtime offline loading requires the artifacts to be cached and offline mode
+to be configured. Bundling them in an image remains future work.
 
-> `Base.metadata.create_all()` is a development bootstrap step, not a migration strategy. Schema migrations will be added later.
+Fixture ingestion upserts the canonical records, committing each artifact
+separately. Rerunning refreshes fixture IDs rather than duplicating them.
+Indexing is explicit and upsert-only; it recomputes embeddings.
 
-## Running tests
+### 5. Start the API and interface
 
-Run unit tests:
+In the first activated terminal:
 
 ```bash
-pytest tests/unit -v
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
 ```
 
-Run PostgreSQL integration tests **with the database container running**:
+Wait for application startup. In a second activated terminal:
 
 ```bash
-pytest tests/integration/test_postgres_repositories.py -v --durations=10
+python -m streamlit run app/ui.py
 ```
 
-Run the full test suite:
+Open **http://127.0.0.1:8501**. Interactive API documentation is at
+**http://127.0.0.1:8000/docs**. GET /health reports process liveness.
+
+Git Bash/Conda terminal settings used successfully in this workspace:
 
 ```bash
-pytest -v
+export SSL_CERT_FILE="$(pwd -W)/venv/Library/ssl/cert.pem"
+export EVIDENCEGRAPH_API_URL="http://127.0.0.1:8000"
+export NO_PROXY="localhost,127.0.0.1"
 ```
 
-Integration tests write temporary records to the local test database and clean them up. For a production-quality CI pipeline, a dedicated isolated test database will be used.
+Use the certificate setting only when that environment and certificate path
+exist. Run these commands in the terminal before starting the services;
+pasting shell commands into .env does not execute them.
 
-## Example investigation (target behavior)
+## Try the sample investigations
 
-**Question:**
+| Ticket | Example question | Scenario |
+| --- | --- | --- |
+| PAY-1842 | Which PR fixes PAY-1842? | Original retry fix; merge alone does not establish deployment |
+| PAY-1901 | Which PRs address PAY-1901, and what remains incomplete? | API fix, worker fix, open tests, partial production rollout |
+| ORD-2204 | What caused ORD-2204, and which PR restored service? | Initial hypothesis rejected; regression resolved by rollback |
+| REP-3102 | Was REP-3102 resolved when PR #906 was closed? | Proposed workaround rejected and closed without merging |
 
-> What's the current status of `PAY-1842`, and was the fix implemented?
+Follow up with "When was it merged?" or "Was it deployed to production?"
+Each answer keeps its own expandable evidence. New chat clears the temporary
+conversation; refresh, connection loss, or restart can also clear it.
 
-**Desired evidence-grounded response:**
+The fixture milestone processed **11 artifacts, 37 events, and 27 evidence
+records**, then indexed **49 passages**. Retrieval checks across all scenarios
+used limit 15. The API/UI default is 5, so broad multi-source questions may need
+a larger retrieval limit through the CLI or API.
 
-- Jira `PAY-1842` is currently **In Progress**, based on the latest issue status evidence.
-- GitHub PR `#829` in `acme/payments-api` was **merged**, indicating the code change was integrated.
-- **Deployment is not confirmed** unless a deployment event or another authoritative source explicitly supports it.
-- Each conclusion should link back to its source artifact and relevant timestamp.
+Search without an LLM, or request an answer explicitly:
 
-*This is an illustrative target response, not a claim that the complete investigation workflow is implemented today.*
+```bash
+python -m scripts.semantic_search --query "Which PR fixes PAY-1842?"
+python -m scripts.semantic_search --query "What remains incomplete for PAY-1901?" --limit 15 --answer
+```
 
-## Engineering priorities
+## Verification and current limits
 
-This project emphasizes:
+On 2026-12-20, 156 tests under tests/unit and five additional mocked storage
+tests passed. Repository-wide Ruff reported 17 existing issues. Database-writing
+integration tests and full Mypy checks were not rerun during this audit.
 
-- **Groundedness:** every material claim should be supported by retrievable evidence.
-- **Temporal accuracy:** newer evidence should be considered without erasing historical events.
-- **Provenance:** preserve source system, artifact identity, timestamps, and locations.
-- **Idempotency:** repeated ingestion should not create duplicate records.
-- **Separation of concerns:** connectors, processing, persistence, retrieval, and reasoning remain independently testable.
-- **Operational reliability:** explicit error handling, measurable latency, and reproducible evaluation.
+```bash
+python -B -m pytest tests/unit tests/storage/test_neo4j.py -p no:cacheprovider -q
+python -B -m ruff check --no-cache app scripts tests
+```
 
-## Development notes
+Permanent tests cover existing domain, ingestion, provider, and graph
+components. Recent API/UI/conversation/retrieval/loader validation also used
+inline checks and live demonstrations; not all of that coverage is committed
+as pytest files. Integration tests require configured databases and may write
+records; use an isolated test environment.
 
-Stop the local database without deleting its data:
+Known limitations:
+
+- Citation checks validate references, not semantic support for every claim.
+  Evidence-sufficiency reporting and causal wording need further evaluation.
+- Sent conversation context is bounded; the visible in-memory transcript is not
+  automatically capped. Previous messages are not authoritative evidence.
+- Canonical source cards contain passage references/text, not source-system
+  hyperlinks. Duplicate text can still occupy retrieval slots.
+- Vector and graph projections are upsert-only. Stale vector matches fail
+  verification; there is no automatic cleanup, refill, or deletion propagation.
+- No live fetching, scheduled ingestion, durable embedding cache, retry workflow,
+  source-version ordering guard, authentication, or saved conversation store.
+- Graph persistence exists, but graph retrieval, BM25/hybrid search, reranking,
+  and LangGraph are not connected to the current answer path.
+
+## Next milestone and documentation
+
+Next: build the application image with pinned BGE artifacts, run API and
+Streamlit through Compose, and verify the same investigation flow before cloud
+publication or provisioning.
+
+- [Project context and resume point](docs/PROJECT_CONTEXT.md)
+- [Progress and historical verification](docs/PROGRESS.md)
+- [Deployment plan](docs/DEPLOYMENT_PLAN.md)
+- [Design index](docs/design/README.md)
+- [Embedding decisions](docs/design/EMBEDDING_LAYER.md)
+- [Answer, API, UI, and conversation design](docs/design/ANSWER_GENERATION.md)
+- [Graph persistence](docs/GRAPH_PERSISTENCE.md)
+
+Stop local services without deleting their stored data:
 
 ```bash
 docker compose stop
 ```
 
-Restart it:
+## Data and license
 
-```bash
-docker compose start postgres
-```
+Examples use synthetic engineering data. Keep real customer data, internal
+artifacts, API keys, and credentials out of fixtures and Git.
 
-Alternatively, `docker compose down` removes the container and network but preserves the named PostgreSQL volume. **Do not use `docker compose down -v` unless you intentionally want to delete the database volume.**
-
-## Security and data policy
-
-The initial examples and fixtures use **synthetic engineering data**. Do not commit real customer data, proprietary internal artifacts, API keys, or credentials. Future enterprise integrations should enforce source-system permissions and user-specific authorization during retrieval.
-
-## License
-
-No license has been selected yet. Add a `LICENSE` file before specifying reuse terms.
-
----
-
-**Built as a production-oriented AI engineering portfolio project, developed incrementally with tests and explicit architectural trade-offs.**
+This project uses the [MIT License](LICENSE).

@@ -1,0 +1,16 @@
+{
+  "id": 184904,
+  "number": 904,
+  "title": "Cache inventory lookups during order validation",
+  "body": "Introduces an inventory cache in acme/order-service to reduce repeated lookups during order validation. The implementation serializes cache-miss handling while populating entries.\n\nPR #904 merged on December 10, 2026 at 09:00 UTC and was included in production release order-service-2026.12.10.1 at 10:00 UTC. After rollout, checkout p95 latency increased from 2.4 seconds to 8.2 seconds. The incident is tracked by ORD-2204.\n\nInvestigation update: tracing found that serial cache-miss processing held request workers. Inventory-provider latency was unchanged, so the initial provider-slowness hypothesis was rejected.\n\nRollback update on December 11: https://github.com/acme/order-service/pull/905 reverted this cache change. Production release order-service-2026.12.11.1 deployed the rollback at 08:30 UTC, and checkout p95 returned to baseline by 08:50 UTC. This PR remains merged in Git history, but its cache behavior is no longer active in production. It is the regression-introducing change, not the incident resolution.",
+  "state": "closed",
+  "merged": true,
+  "merged_at": "2026-12-10T09:00:00Z",
+  "closed_at": "2026-12-10T09:00:00Z",
+  "created_at": "2026-12-09T10:00:00Z",
+  "updated_at": "2026-12-11T09:00:00Z",
+  "html_url": "https://github.com/acme/order-service/pull/904",
+  "user": { "login": "sam-patel" },
+  "base": { "ref": "main", "repo": { "full_name": "acme/order-service" } },
+  "head": { "ref": "perf/cache-inventory-lookups" }
+}

@@ -1,0 +1,34 @@
+{
+  "id": "1002204",
+  "key": "ORD-2204",
+  "fields": {
+    "summary": "Checkout latency spikes after inventory cache rollout",
+    "description": "Checkout p95 latency increased from 2.4 seconds to 8.2 seconds after the order-service inventory cache rollout on December 10. Investigation traced the regression to serial cache-miss handling that held request workers during cache population. An initial hypothesis of inventory-provider slowness was rejected after tracing showed unchanged provider latency. Reverting the cache change restored checkout latency. This incident is resolved by rollback; an improved cache implementation has not been delivered.",
+    "status": { "name": "Done" },
+    "priority": { "name": "Critical" },
+    "project": { "key": "ORD", "name": "Order Platform" },
+    "assignee": { "displayName": "Sam Patel" },
+    "created": "2026-12-10T10:20:00Z",
+    "updated": "2026-12-11T09:30:00Z",
+    "comments": [
+      {
+        "id": "comment-2204-101",
+        "author": { "displayName": "Taylor Morgan" },
+        "created": "2026-12-10T10:30:00Z",
+        "body": "The latency increase started after release order-service-2026.12.10.1 containing https://github.com/acme/order-service/pull/904 reached production at 10:00 UTC. Inventory-provider slowness is an initial hypothesis only; it has not been confirmed. Checkout p95 is 8.2 seconds compared with the previous 2.4-second baseline."
+      },
+      {
+        "id": "comment-2204-102",
+        "author": { "displayName": "Sam Patel" },
+        "created": "2026-12-10T13:15:00Z",
+        "body": "Tracing shows inventory-provider p95 latency is unchanged. The new cache path serializes cache-miss processing and holds request workers during population. We have rejected the earlier provider-slowness hypothesis. Rollback https://github.com/acme/order-service/pull/905 is open for review; it restores the lookup path that existed before PR #904."
+      },
+      {
+        "id": "comment-2204-103",
+        "author": { "displayName": "Taylor Morgan" },
+        "created": "2026-12-11T09:30:00Z",
+        "body": "Rollback PR #905 merged at 08:00 UTC on December 11. Release order-service-2026.12.11.1 was deployed to production at 08:30 UTC. Checkout p95 returned to 2.4 seconds by 08:50 UTC and remained stable through 09:30 UTC. ORD-2204 is Done. PR #904 remains merged in Git history, but its cache behavior was reverted in production; an improved cache design remains future work."
+      }
+    ]
+  }
+}

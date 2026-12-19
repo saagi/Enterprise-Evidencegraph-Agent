@@ -1,0 +1,25 @@
+{
+  "id": 184901,
+  "number": 901,
+  "title": "Prevent duplicate payment creation when checkout requests are retried",
+  "body": "Addresses the API portion of PAY-1901. Previously, a checkout retry after a gateway timeout could create another payment because the API generated a new payment request identity for each attempt.\n\nReuse a stable checkout idempotency key and return the existing payment for repeated requests. A database uniqueness constraint prevents concurrent requests with the same key from creating separate payments.\n\nValidation: focused API tests cover repeated requests after timeouts and concurrent requests sharing an idempotency key. Broader end-to-end concurrency regression validation is tracked in https://github.com/acme/payments-api/pull/903 and is not complete.\n\nScope boundary: this change does not deduplicate payment.captured webhooks. That work is implemented separately in https://github.com/acme/payment-worker/pull/902. PAY-1901 requires both fixes.\n\nDeployment update: release payments-api-2026.12.08.1 containing PR #901 was deployed to production on December 8, 2026 at 15:00 UTC. Sequential retry checks passed. This API deployment alone does not establish that duplicate webhook processing is resolved or that PAY-1901 can be closed.",
+  "state": "closed",
+  "merged": true,
+  "merged_at": "2026-12-07T16:00:00Z",
+  "closed_at": "2026-12-07T16:00:00Z",
+  "created_at": "2026-12-06T12:00:00Z",
+  "updated_at": "2026-12-08T15:20:00Z",
+  "html_url": "https://github.com/acme/payments-api/pull/901",
+  "user": {
+    "login": "alice-chen"
+  },
+  "base": {
+    "ref": "main",
+    "repo": {
+      "full_name": "acme/payments-api"
+    }
+  },
+  "head": {
+    "ref": "fix/checkout-idempotency"
+  }
+}

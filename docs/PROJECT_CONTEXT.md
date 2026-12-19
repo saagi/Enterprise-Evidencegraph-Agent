@@ -1,209 +1,190 @@
+# Enterprise EvidenceGraph Agent ? Project Context
 
-# Enterprise EvidenceGraph Agent — Project Context
+Last reviewed: 2026-12-20
 
-## Objective
-Build a production-grade enterprise knowledge and
-investigation agent that produces evidence-grounded
-answers from connected engineering systems.
+## Primary Delivery Intent
 
-## V1 Scope
-- Jira ticket ingestion
-- GitHub PR ingestion
-- Canonical artifact processing
-- Entity resolution
-- Event and evidence extraction
-- Relationship extraction
-- PostgreSQL persistence
-- Neo4j graph persistence
-- Vector embeddings and indexing
-- Hybrid retrieval (keyword + semantic + graph)
-- LangGraph investigation agent
-- Evidence-grounded answer generation
-- API and evaluation framework
+Build a simple, understandable, deployed Jira/GitHub investigation flow
+before expanding scenarios or hardening individual subsystems.
 
-Deferred: Slack, document ingestion, action workflows.
+The local fixture-to-chat flow works. The next delivery milestone is Docker
+packaging and Compose verification, followed by explicitly approved cloud work.
 
-## Existing Project Structure
-app/
-  config.py
-  domain/
-    models.py
-    interfaces.py
-    entity_registry.py
-    services.py
-  ingestion/
-    connectors.py
-    processor.py
-    orchestrator.py
-    persistence.py
-  models/
-    gateway.py
-    openai_gateway.py
-    cohere_embeddings.py
-    bge_embeddings.py
-    local_tokenizer.py
-  storage/
-    postgres.py
-    neo4j.py
-    neo4j_repositories.py
-    graph_projection.py
-    schema.py
-    repositories.py
+Follow [AGENTS.md](../AGENTS.md), including the user's file-by-file approval
+workflow unless explicitly waived for the active task. Keep implementation
+modular and reuse existing components.
 
-tests/
-  fixtures/
-    jira/PAY-1842.json
-    github/PR-829.json
-  unit/
-    domain/
-    ingestion/
-    models/
-    storage/
-  integration/
+## Current Working Flow
 
-docker-compose.yml
-pyproject.toml
-.env.example
-README.md
+Synthetic Jira/GitHub JSON ? canonical ingestion ? PostgreSQL ?
+source-aware chunking ? pinned BGE embeddings ? Qdrant ?
+PostgreSQL-verified passages ? configured LLM ? FastAPI ? Streamlit chat.
 
-## Completed Implementation
-- Jira and GitHub connectors
-- Canonical artifact processing
-- Entity resolution
-- Event and evidence extraction
-- Relationship extraction and validation
-- OpenAI gateway
-- PostgreSQL repositories
-- Atomic ingestion persistence
-- Rollback and idempotency tests
-- Refreshed primary entities replace stored versions in processing results,
-  preserving updated fields without early repository writes.
-- Neo4j Docker deployment
-- Neo4j Python connection manager
-- Neo4j unit tests
-- Live Python-to-Neo4j connectivity verification
-- Neo4j entity repository with explicit identity-constraint initialization,
-  canonical-ID MERGE writes, and get/save methods matching EntityRepository.
-- Neo4j entity unit tests and live integration tests for round trips,
-  updates, idempotency, and duplicate-ID rejection.
-- PostgreSQL canonical relationship storage, with endpoint foreign keys,
-  confidence/type checks, preserved creation time, and immutable ID identity.
-- Atomic ingestion persistence includes validated relationships.
-- Neo4j allowlisted relationship projection and distinct, sorted, bidirectional
-  one-hop neighbors. RelationshipIdentity helper nodes enforce edge ID identity.
-- PostgreSQL-to-Neo4j full replay, optional post-commit ingestion projection,
-  explicit failure reporting, and repeatable recovery after partial graph writes.
-- Repository-aware PR mention resolution in GitHub artifacts and explicit GitHub
-  PR URL resolution in Jira/GitHub. Ambiguous Jira PR numbers stay unresolved.
-- First embedding increment: Cohere document/query adapter, model-metadata
-  tokenizer loading, local counting/configuration fingerprinting, masked settings,
-  and an explicit compatibility-check command. Provider tests are mocked;
-  live Cohere model/tokenizer access remains unverified.
+Neo4j projection and one-hop traversal are implemented separately. The current
+answer endpoint does not use graph traversal, hybrid retrieval, or LangGraph.
 
-## Testing
-- BGE checkpoint (2026-11-09): all 49 model unit tests passed,
-  including 15 mocked BGE cases. Ruff and targeted Mypy passed for the
-  BGE adapter. Real CPU inference, offline loading, normalized vectors,
-  and 512/513-token boundary smoke checks passed. Retrieval quality is unverified.
-- Verified baseline (2026-10-24): 184/184 tests passing on Python 3.12.15.
-- Includes 28 embedding adapter/tokenizer/compatibility tests with no Cohere calls.
-- Includes Neo4j connection-manager tests and a regression test for
-  refreshed primary entity replacement.
-- Includes 5 Neo4j entity unit tests and 6 live entity integration cases.
-- Includes relationship constraints/rollback, concurrent graph writes,
-  full replay recovery/serialization, and Jira-to-PR projection coverage.
-- Live Neo4j tests require NEO4J_PASSWORD from the environment or local .env;
-  missing credentials skip these cases, while connection failures fail them.
+The user verified the local API, dark interface, multi-turn follow-ups, and
+expanded sample-data investigations. These demonstrations do not establish
+production readiness or broad retrieval/answer quality.
 
-## Current Development Checkpoint
-Neo4j infrastructure, entity/relationship persistence, one-hop traversal,
-and PostgreSQL-authoritative replay are implemented.
+## Implemented Components
 
-Approved and implemented node representation:
-- Common :Entity label with canonical PostgreSQL entity ID as identity.
-- Unique Entity.id constraint; explicitly call repository.ensure_schema()
-  before using the repository. Constructors do not modify the database.
-- Properties: id, type, name, source, source_id, created_at, updated_at,
-  and metadata_json (JSON encoding of the domain metadata dictionary).
-- Timestamps use Neo4j datetime properties and convert back to Python datetime.
-- save() refreshes projected fields from the supplied canonical entity.
+| Component | Responsibility and current boundary |
+| --- | --- |
+| app/domain/ | Typed canonical models, identifier recognition, entity resolution, deterministic events/evidence, and optional validated LLM relationship extraction |
+| app/ingestion/connectors.py | Normalize supplied Jira/GitHub records; live source fetching is not implemented |
+| app/ingestion/processor.py and orchestrator.py | Build the primary entity in memory, process its artifact, and invoke persistence |
+| app/ingestion/persistence.py | Atomically upsert one artifact and its extracted records in PostgreSQL; optionally replay graph projection after commit |
+| app/storage/schema.py and repositories.py | Canonical artifacts, entities, events, evidence, and relationships; PostgreSQL remains authoritative |
+| app/storage/neo4j*.py and graph_projection.py | Canonical-ID projection, constraints, one-hop neighbors, and explicit full replay/recovery |
+| app/ingestion/chunking.py | Source-aware passages with original character offsets, Source/Title/Section prefixes, and section-local overlap |
+| app/models/bge_embeddings.py | Local CPU BGE-small document/query embeddings with explicit model revision and input/vector validation |
+| app/storage/qdrant.py | Collection compatibility checks and deterministic vector upserts containing canonical references and hashes |
+| app/retrieval.py | Shared semantic search and PostgreSQL hydration, ownership, offset, and hash verification |
+| app/models/gateway.py, factory.py, openai_gateway.py, gemini_gateway.py | Provider-independent structured generation with explicit OpenAI/Gemini selection and connection cleanup |
+| app/answering.py | Generate answers from verified passages and resolve source labels into application-owned citations |
+| app/conversation.py | Bounded conversation context and standalone-question resolution or clarification |
+| app/api.py | POST /ask and GET /health; shared startup resources and sanitized errors |
+| app/ui.py | Temporary Streamlit chat, New chat, readable answers, and expandable grouped evidence |
 
-Approved and implemented relationship representation:
-- PostgreSQL relationships table mirrors the Relationship domain model;
-  Text IDs support concatenated endpoint identities longer than 255 characters.
-- Source/target foreign keys refer to entities.id. Reusing an ID for different
-  endpoints or relationship type is rejected; confidence/provenance can update.
-- Directed Neo4j edges use the existing RelationshipType enum mapped to uppercase
-  Cypher types, with confidence, temporal properties, and JSON provenance/metadata.
-- Constrained :RelationshipIdentity helper nodes serialize each edge identity
-  across types on Neo4j Community; they are not canonical domain entities.
+Historical Cohere/tokenizer adapters remain in app/models/. They are not the
+active embedding path.
 
-Synchronization:
-- PostgresPersistenceService optionally accepts graph_projection; PostgreSQL
-  commits before replay begins. GraphProjectionError means PostgreSQL committed
-  successfully but Neo4j needs replay; PostgreSQL is never rolled back afterward.
-- Replay reads one committed PostgreSQL snapshot, validates it, then upserts
-  entities before relationships. Advisory locking serializes cooperating workers.
-- Run `python -m scripts.init_relationship_storage` once for the additive table,
-  then `python -m scripts.sync_graph` to initialize graph constraints and replay.
-- See docs/GRAPH_PERSISTENCE.md for wiring, recovery, and limitations.
+## Embedding and Retrieval Contract
 
-NEXT: Implement source-aware chunking, then reviewed chunk/cache/workflow
-storage and vector indexing. BGE inference and readiness checks are verified.
-The user selected BGE-small on 2026-11-09, superseding Cohere in the design.
-The provider-independent EmbeddingGateway protocol and BGEEmbeddingGateway
-adapter are implemented. The adapter requires an explicit model commit SHA,
-uses CPU inference and normalized vectors, adds the query instruction, and
-rejects inputs exceeding 512 tokens including special tokens.
-The readiness command uses BGE and the configured pinned revision.
-Legacy Cohere settings remain; ingestion-to-vector indexing is not implemented.
+- Model: BAAI/bge-small-en-v1.5.
+- Pinned revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a.
+- CPU inference, normalized 384-dimensional vectors, cosine similarity.
+- Maximum 512 tokens including prefixes and model-added special tokens;
+  target overlap is 64 tokens within a source section.
+- Query instruction is added to queries only.
+- Qdrant collection defaults to evidencegraph_bge_small_v1.
+- Vector payloads contain canonical IDs, source locations, and hashes.
+  Passage bodies are reloaded from PostgreSQL.
+- Repeated unchanged upserts reuse point IDs, but embedding inference is
+  repeated; embedding-result caching is not implemented.
+- Changed/removed content can leave old vectors. A stale match fails hash
+  verification; retrieval does not automatically remove it or refill results.
+- Model construction may download uncached artifacts. Offline operation
+  requires cached artifacts and offline configuration.
+- Bundling pinned model/tokenizer artifacts in the Docker image is agreed
+  but not implemented.
 
-Agreed embedding direction:
-- Local BGE-small, 384-dimensional vectors, cosine similarity.
-- Sentence Transformers on CPU initially, L2-normalized document/query vectors,
-  and the model-card instruction on queries only.
-- Keep a 512-token maximum including context prefixes and model-added special
-  tokens, with a target 64-token passage overlap. These are evaluation baselines.
-- Bundle pinned model weights and tokenizer artifacts during Docker image build.
-  This is agreed; Docker implementation and AWS compute selection remain pending.
-- Pinned revision: `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`.
-- Retrieval evaluation, comprehensive token/chunking tests, and CPU performance
-  benchmarks remain pending.
+## Answers, API, and Conversation
 
-Embedding/vector decisions and their tradeoffs are recorded in
-[docs/design/EMBEDDING_LAYER.md](design/EMBEDDING_LAYER.md). Its status tables
-distinguish historical Cohere code, verified BGE inference, and pending indexing.
-See [design maintenance rules](design/README.md)
-before implementing or changing a decision.
+- OpenAI remains the default provider. Gemini is an explicit configuration
+  choice through LLM_PROVIDER.
+- OpenAI uses LLM_API_KEY and LLM_MODEL. Gemini uses GEMINI_API_KEY and
+  GEMINI_MODEL. Live development checks used gemini-3.5-flash-lite.
+- POST /ask accepts a nonblank question up to 5,000 characters, limit 1?20
+  with default 5, and optional conversation context.
+- BGE loads once per API process. Retrieval is serialized around the shared
+  model. GET /health reports process liveness, not dependency readiness.
+- A history-bearing request first resolves references, then retrieves fresh
+  evidence and generates an answer. Ambiguity returns clarification without
+  retrieval. Previous answers are conversational context, not source evidence.
+- CONVERSATION_CONTEXT_MAX_TOKENS defaults to 8,000 estimated tokens.
+  Estimation is ceil(serialized JSON characters / 4), not exact tokenization.
+- The UI preserves the investigation anchor and sends the newest complete
+  exchanges that fit the budget. The API validates the received context size.
+- The budget excludes system instructions, fresh passages, and model output.
+  It bounds sent context, not the full visible transcript in Streamlit memory.
+- Streamlit keeps one temporary conversation per browser session.
+  New chat clears it; there is no durable conversation store or saved-session UI.
+- Citation labels are local to each answer. Returned citations include source,
+  title, canonical IDs, path, offsets, and verified passage text.
+- Unknown references and supported answers without sources are rejected.
+  These checks do not prove semantic support for every generated claim.
+- Empty retrieval skips answer generation; a contextual request may already
+  have used the question resolver.
 
-Install dependencies from pyproject.toml with `python -m pip install -e .`.
-`python -m scripts.check_embedding_compatibility` checks installed prerequisites
-without loading weights. Its `--live` option loads the pinned BGE model,
-downloads uncached artifacts, and embeds synthetic document/query inputs.
-No Cohere key is required. Real inference and offline cache loading passed.
-Dependencies are installed and pip check passed. The subsequent manifest-based
-reinstall was blocked by network permissions; future installs must use
-pyproject.toml.
+## Fixture Loading and Commands
 
-Known limitations: replay is upsert-only, materializes the full snapshot, and
-holds a PostgreSQL transaction during graph writes. No deletion propagation,
-outbox/background worker, or automatic retry scheduler exists. Out-of-order
-source payloads can still replace newer canonical state. An unscoped Jira PR
-number cannot safely identify a repository and is deliberately unresolved.
+The sample set contains four Jira tickets and seven PRs:
 
-## Remaining Milestones
-1. Embedding generation and vector indexing
-2. BM25 and semantic retrieval
-3. Multi-hop graph retrieval and hybrid retrieval
-4. Reranking
-5. LangGraph investigation agent
-6. Evidence-grounded response generation
-7. FastAPI endpoints
-8. Evaluation and integration testing
+- PAY-1842 / PR #829: original payment retry example.
+- PAY-1901 / PRs #901?903: multiple repositories, partial rollout, open tests.
+- ORD-2204 / PRs #904?905: regression and production rollback.
+- REP-3102 / PR #906: rejected workaround closed without merging.
 
-## Development Philosophy
-Build a complete end-to-end Jira/GitHub vertical
-slice before adding more data sources.
+The fixture milestone processed 11 artifacts, 37 events, and 27 evidence
+records, then indexed 49 passages. Repeat ingestion left row counts unchanged.
+Scenario retrieval checks used limit 15; the UI defaults to 5.
 
-Prefer correctness, reliability, observability,
-and maintainability over unnecessary complexity.
+After configuring the environment and initializing the canonical schema:
+
+```bash
+docker compose up -d postgres qdrant
+python -m scripts.ingest_fixtures
+python -m scripts.semantic_search --index-all
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
+```
+
+In a second activated terminal:
+
+```bash
+python -m streamlit run app/ui.py
+```
+
+Open http://127.0.0.1:8501. API documentation is at
+http://127.0.0.1:8000/docs.
+
+The fixture loader uses existing deterministic ingestion and per-artifact
+commits. It disables semantic relationship extraction and graph projection.
+Reingestion refreshes the same fixture identities; earlier artifacts remain
+committed if a later artifact fails. Entity resolution uses already stored
+entities; reingestion can resolve references to entities loaded on the first pass.
+
+Git Bash/Conda terminal workarounds used successfully in this workspace:
+
+```bash
+export SSL_CERT_FILE="$(pwd -W)/venv/Library/ssl/cert.pem"
+export EVIDENCEGRAPH_API_URL="http://127.0.0.1:8000"
+export NO_PROXY="localhost,127.0.0.1"
+```
+
+Run shell commands in the terminal, not inside .env. EVIDENCEGRAPH_API_URL
+is read from the UI process environment.
+
+## Verification Status
+
+- Audit on 2026-12-20: 156 tests under tests/unit passed.
+- Five additional mocked tests in tests/storage/test_neo4j.py passed.
+- Repository-wide Ruff reported 17 existing issues; lint is not globally clean.
+- Recent API, UI, conversation, chunking, Qdrant, retrieval, and fixture-loader
+  checks included inline/mocked checks and live demonstrations. They are not
+  all represented by permanent pytest files.
+- Permanent provider tests include three mocked Gemini gateway cases.
+- Database-writing integration tests and full Mypy checks were not rerun
+  during this documentation audit.
+- Historical verification results remain in [PROGRESS.md](PROGRESS.md).
+
+## Remaining Work and Limits
+
+1. Package API, Streamlit, scripts, fixtures, and pinned BGE artifacts for Docker.
+2. Verify the browser flow through Compose using container service addresses
+   and runtime secrets, with offline model loading.
+3. Proceed to ECR/cloud deployment only after the required explicit approval.
+   EC2 hosting, region, sizing, and API access controls remain open decisions.
+4. Add focused permanent regression coverage and broader groundedness/retrieval
+   evaluation, including evidence-sufficiency reporting.
+5. Later add BM25/hybrid retrieval, graph investigation, reranking, LangGraph,
+   live connectors, and operational hardening.
+
+Known limits include duplicate artifact/evidence passages in retrieval,
+upsert-only vector/graph projections, no deletion propagation, no durable
+embedding cache or retry workflow, no source-version ordering guard, and no
+application authentication. Graph replay is a materialized full snapshot.
+
+The full V1 scope remains the destination; it is not a prerequisite for the
+first deployed demonstration.
+
+## Documentation Map
+
+- [Project overview and setup](../README.md)
+- [Milestones and verification history](PROGRESS.md)
+- [Graph persistence and recovery](GRAPH_PERSISTENCE.md)
+- [Embedding decisions](design/EMBEDDING_LAYER.md)
+- [Answer, API, interface, and conversation decisions](design/ANSWER_GENERATION.md)
+- [Deployment plan](DEPLOYMENT_PLAN.md)
+- [Design maintenance rules](design/README.md)

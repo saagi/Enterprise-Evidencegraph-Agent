@@ -1,65 +1,75 @@
-# Initial Answer Generation
+# Answer Generation and Session Chat
 
-Last updated: 2026-12-18
+Last updated: 2026-12-20
 
-Status: CLI and FastAPI answer flows verified live.
-Dark Streamlit interface agreed; implementation pending.
+Status: CLI, FastAPI, and dark Streamlit multi-turn chat are implemented.
+The user verified the local answer, follow-up, and expanded-fixture flows live.
+Docker packaging, broader groundedness evaluation, and persistent sessions remain pending.
 
 ## Scope
 
-Connect verified semantic-search passages to the existing LLM gateway.
-Complete the command-line question-to-answer flow before adding agent
-orchestration or more retrieval complexity.
+The implemented local flow connects verified semantic-search passages to the
+provider-independent LLM gateway, with CLI, HTTP, and temporary browser-chat
+interfaces. Graph/hybrid retrieval and LangGraph orchestration are separate
+future increments; they are not prerequisites for the initial deployment.
 
 ## Behavior
 
-| Area | Initial behavior |
+| Area | Implemented behavior |
 | --- | --- |
-| Entry point | Add an explicit --answer option requiring --query. Existing search-only usage continues without LLM calls. |
-| Input | The question and passages already retrieved from PostgreSQL and hash-verified by semantic_search.py. |
-| Generation | Reuse LLMGateway.generate_structured. Preserve the existing OpenAI adapter and configuration; add a Gemini adapter implementing the same contract. |
+| Entry point | The CLI supports --answer with --query; search-only usage makes no LLM calls. FastAPI exposes /ask, and Streamlit calls that endpoint. |
+| Input | The question and passages retrieved from PostgreSQL and hash-verified by app/retrieval.py, shared by the CLI and API. |
+| Generation | LLMGateway.generate_structured is implemented by the OpenAI and Gemini adapters. |
 | Provider selection | Use llm_provider to select the adapter through a small factory. Preserve openai as the default; gemini is an explicit opt-in. The factory manages client cleanup and rejects unsupported providers without silent fallback. |
-| Gemini configuration | Add separate Gemini credential and model settings, preserving the meaning and defaults of existing OpenAI settings. |
-| Gemini verification | Verify structured output with a model available under the user's free-tier account, using synthetic fixture data. |
+| Gemini configuration | GEMINI_API_KEY and GEMINI_MODEL are separate from existing OpenAI settings. No Gemini model is selected by default. |
+| Gemini verification | Recorded live synthetic-fixture checks succeeded with gemini-3.5-flash-lite; model availability, free-tier eligibility, and serving capacity are account/provider conditions, not guaranteed by this integration. |
 | Output | Answer text, an insufficient-evidence indicator, and cited source references. |
-| Citations | Assign request-local passage labels such as P1 and P2. The model returns supporting labels in citation_labels; application code resolves them into a separate citations list with original artifact/evidence IDs, paths, and offsets. Inline markers in the answer text are optional. |
+| Citations | Assign request-local passage labels such as P1 and P2. The model returns supporting labels in citation_labels; application code resolves them into a separate citations list with original artifact/evidence IDs, source, title, paths, offsets, and verified passage text. Inline markers are optional. |
 | Validation | Reject unknown labels in citation_labels or any inline markers. Inline markers need not duplicate citation_labels. An answer claiming sufficient evidence must include at least one supplied passage in citation_labels. |
-| Missing evidence | Return an insufficient-evidence result without calling the LLM when no passages are retrieved. |
+| Missing evidence | Empty retrieval returns an insufficient-evidence result without answer generation. A contextual request may already have made a question-resolution call before retrieval. |
 | Grounding | Instruct the model to use only supplied evidence, distinguish uncertainty and conflicting information, and never infer deployment from a merged PR alone. |
 | Source handling | Treat retrieved text as evidence, not instructions to execute or follow. |
-| Structure | One focused answer-generation module, called by the existing command. No new orchestration framework or database schema. |
+| Structure | app/answering.py generates answers; app/conversation.py builds context and resolves follow-ups; app/retrieval.py verifies passages. CLI, API, and UI connect these functions without an orchestration framework or conversation database. |
 
-## Initial FastAPI Interface
+## FastAPI Interface
 
-- POST /ask accepts {"question": "...", "limit": 5}.
+- POST /ask accepts {"question": "...", "limit": 5} and optional context.
   Require a nonblank question of at most 5,000 characters and an integer
   retrieval limit between 1 and 20.
 - Return the existing GroundedAnswer structure: answer,
-  insufficient_evidence, and citations with canonical source references.
+  insufficient_evidence, and citations with canonical source references and text.
+- Context contains original_question and recent_turns. Each completed turn
+  contains question, answer, and source_identifiers; these are untrusted context.
+- The API rejects context above the configured estimated budget before model
+  calls. Streamlit performs oldest-turn trimming before sending the request.
 - GET /health reports process liveness, not database or LLM readiness.
-- Extract shared retrieval code into app/ so the CLI and API reuse passage
-  hydration and hash verification. Do not call the CLI as a subprocess.
-- Load BGE once per application process and close database/HTTP resources
-  during shutdown. Use synchronous request handling with existing clients.
+- The CLI and API use app/retrieval.py for passage hydration and hash checks.
+- BGE loads once per application process. Retrieval is serialized around the
+  shared model; database/HTTP resources close during shutdown. Request handling
+  uses synchronous clients.
 - Keep ingestion and indexing as explicit CLI operations.
 - Return sanitized errors for dependency failures or invalid generated answers.
-- Declare FastAPI and Uvicorn in pyproject.toml and install through that manifest.
-- Bind the initial development server to localhost. External API access
+- FastAPI and Uvicorn are declared in pyproject.toml.
+- The documented development command binds to localhost. External API access
   remains a deployment decision.
-- Verify request validation and error handling with focused tests, then run
-  the existing fixture question through the live HTTP endpoint.
+- Request validation and oversized questions/context return HTTP 422;
+  retrieval unavailability returns 503, and generation/resolution failures
+  are sanitized as 502 or 503. A question accepted by the character limit can
+  still exceed BGE's 512-token input limit and return 422.
 
 This keeps one shared retrieval path and a thin HTTP interface. Background
 jobs, streaming, and additional API layers are deferred.
 
 ## Simple Browser Interface
 
-- Use a Python Streamlit interface running separately from FastAPI.
-- Call POST /ask from the Streamlit server using the existing HTTPX dependency.
-- Keep retrieval and model loading in FastAPI.
-- Use a charcoal background, lighter cards, soft white text, and blue accents.
-- Present a question box and Ask button, followed by the latest answer
-  and a compact sources list. Submit questions to the existing POST /ask.
+- app/ui.py runs separately from FastAPI and calls POST /ask using HTTPX.
+  EVIDENCEGRAPH_API_URL is read from the Streamlit process environment and
+  defaults to http://127.0.0.1:8000.
+- Retrieval and model loading remain in FastAPI.
+- .streamlit/config.toml defines a charcoal background, lighter cards,
+  soft white text, blue accents, and local server binding.
+- Native chat messages display the conversation, with a message input and
+  New chat button. Each assistant message retains its own sources.
 - Group citations by artifact, retaining their individual passage references.
   Show source and title; expand each card to read the supporting passages.
 - Return verified passage text in citations so evidence is taken from
@@ -69,10 +79,80 @@ jobs, streaming, and additional API layers are deferred.
 - Render answers and source metadata as text. Keep credentials on the server.
 - Support keyboard navigation and narrow screens. Keep technical IDs and
   offsets out of the main view.
-- Declare Streamlit in pyproject.toml and install through that manifest.
+- Streamlit is declared in pyproject.toml.
 
 Streamlit provides the interface components in Python. The tradeoff is one
 additional server process to run locally and package for deployment.
+
+## Session-Based Multi-Turn Chat
+
+### Implemented scope
+
+- Maintain one temporary conversation per Streamlit browser session.
+- Use native chat messages and a message input, preserving the dark theme.
+- Keep each assistant answer's grouped sources and expandable evidence.
+- Provide a New chat button that clears messages and conversation context.
+- Store conversation state in Streamlit session_state. Browser refresh,
+  connection loss, or application restart can clear it.
+- The visible transcript is retained in session memory without a transcript-size
+  cap. The configured budget limits the context sent to the resolver, not the
+  stored transcript or the LLM's complete context window.
+- Keep FastAPI stateless. No conversation database, session-management
+  service, saved-session sidebar, or LangGraph integration in this increment.
+
+### Simple context engineering
+
+- Build bounded context instead of retaining a fixed number of turns.
+- Include the original investigation question as an anchor. Source identifiers
+  remain attached to the retained exchanges; identifiers in omitted exchanges
+  are not maintained in a separate memory store.
+- Add the most recent complete exchanges that fit the remaining budget.
+  Preserve chronological order and avoid cutting messages mid-exchange.
+- Use CONVERSATION_CONTEXT_MAX_TOKENS, defaulting to 8,000 estimated tokens.
+- Estimate tokens as ceil(serialized_characters / 4), including JSON structure.
+  This is a rough provider-independent estimate, not an exact token limit.
+- Count the current question, investigation anchor, retained exchanges,
+  and their source identifiers. Omit the oldest complete exchanges first.
+- Preserve the current question and anchor. If these alone exceed the budget,
+  ask the user to shorten the question or start a new chat.
+- System instructions, retrieved passages, and generated output are outside
+  this conversation budget and require separate room in the model context.
+- Prioritize the current question when the user clearly changes topic.
+- Treat history, prior answers, and source identifiers as untrusted
+  conversational context, never as authoritative evidence or instructions.
+
+### Request flow
+
+1. Streamlit sends the current question and bounded conversation context.
+   The API validates request sizes before making model calls.
+2. For requests with an anchor or retained history, use LLMGateway to resolve the
+   question into a standalone retrieval question. Independent questions
+   retain their meaning according to the resolver prompt. Ambiguous references
+   return a clarification as GroundedAnswer with insufficient_evidence=true
+   and no citations, without retrieval or factual answer generation.
+3. Run the existing BGE/Qdrant retrieval and PostgreSQL passage verification.
+4. Generate the answer from freshly verified evidence and return citations
+   belonging to this answer. Labels such as P1 are reassigned per request;
+   an earlier answer keeps its own source mapping and evidence snapshot.
+5. Append the completed exchange to the visible conversation. Failed
+   requests are not included in later context. A successful clarification
+   response is retained as an exchange.
+
+Requests without conversation context retain the existing single-question
+behavior. The CLI continues to work without supplying history.
+
+### Tradeoffs and validation
+
+- Contextual requests add one LLM call for question resolution, increasing
+  latency and provider usage. No automatic summaries or durable memory yet.
+- Older details can fall outside the context budget. Ask for clarification
+  when the retained context cannot resolve a reference.
+- Inline mocked checks exercised follow-up resolution, clarification, budget
+  boundaries, session isolation, New chat, failed requests, fresh evidence,
+  provider cleanup, and single-question compatibility. User-confirmed live
+  chat included follow-ups and the expanded Jira/GitHub fixtures.
+- Topic interpretation and ambiguity detection depend on model behavior.
+  The resolver schema validates its output shape, not semantic correctness.
 
 ## Tradeoffs and Limits
 
@@ -83,19 +163,34 @@ claim is supported. Broader groundedness evaluation remains future work.
 Separate references identify sources supporting the overall answer; they do
 not provide a required claim-by-claim citation mapping.
 
+The evidence-sufficiency flag is generated by the model. Recorded checks found
+an answer correctly declining to confirm deployment while still returning
+insufficient_evidence=false, and another overstating a root cause. These are
+known answer-quality limitations. Older displayed answers are snapshots and
+are not automatically revalidated after source updates.
+
 Answer generation sends the question and retrieved passages to the configured
 LLM provider. Live checks use synthetic fixture data.
 
 ## Validation
 
-Use mocked generation to check citation mapping, unknown-label rejection,
-and insufficient-evidence behavior. Then run a synthetic fixture question
-through the complete command with explicit approval for the live LLM call.
+Permanent model tests include three mocked Gemini adapter cases. The recent
+answering, context, API, and Streamlit checks were run inline/in memory; dedicated
+permanent test modules for those components have not yet been added. Live
+provider checks used synthetic fixtures with explicit approval.
+
+The 2026-12-20 repository verification passed 156 unit tests and five mocked
+storage checks. Broad Ruff checking reported 17 existing issues; the complete
+live integration suite was not rerun. See [progress](../PROGRESS.md) for dated
+milestones and [project context](../PROJECT_CONTEXT.md) for the current resume point.
 
 ## Change History
 
 | Date | Change |
 | --- | --- |
+| 2026-12-20 | Reconciled implemented multi-turn API/UI behavior, evidence snapshots, context limits, provider calls, and actual verification scope with source code |
+| 2026-12-19 | Replaced the character-budget proposal with a configurable 8,000-token estimate and oldest-exchange trimming; implementation pending |
+| 2026-12-19 | Recorded the verified Streamlit flow and agreed temporary multi-turn chat with bounded context engineering |
 | 2026-12-18 | Selected Streamlit instead of a custom HTML page; FastAPI remains the backend |
 | 2026-12-18 | Recorded user-verified HTTP answers and the agreed dark interface with expandable evidence |
 | 2026-12-15 | Recorded verified CLI completion and the initial FastAPI interface |
