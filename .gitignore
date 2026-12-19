@@ -16,3 +16,10 @@ venv/
 # Local tooling
 .coverage
 htmlcov/
+
+# Generated packaging files and tool caches
+*.egg-info/
+build/
+dist/
+.ruff_cache/
+.mypy_cache/
