@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from dotenv import dotenv_values
+from neo4j.exceptions import DriverError, Neo4jError
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,12 +21,16 @@ from app.models.bge_embeddings import BGEEmbeddingError, BGEEmbeddingGateway
 from app.models.factory import create_llm_gateway
 from app.models.gemini_gateway import GeminiGatewayError
 from app.models.openai_gateway import LLMGatewayError
-from app.retrieval import SemanticSearchError, retrieve_passages
+from app.retrieval import SemanticSearchError, retrieve_passages, retrieve_question_graph
+from app.storage.neo4j import Neo4jDatabase
+from app.storage.neo4j_repositories import Neo4jGraphRepository
 from app.storage.postgres import PostgresDatabase
 from app.storage.qdrant import QdrantError, QdrantVectorStore
 from app.storage.repositories import (
     PostgresArtifactRepository,
+    PostgresEntityRepository,
     PostgresEvidenceRepository,
+    PostgresRelationshipRepository,
 )
 from app.storage.schema import ArtifactRow
 
@@ -88,15 +93,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Generate a cited answer from retrieved passages using the configured LLM",
     )
-    parser.add_argument("--limit", type=int, default=5)
+    parser.add_argument(
+        "--graph", action="store_true", help="Include verified one-hop links in query results"
+    )
+    parser.add_argument("--limit", type=int, help="Maximum number of final passages")
     args = parser.parse_args(argv)
     if args.answer and args.query is None:
         parser.error("--answer requires --query")
+    if args.graph and args.query is None:
+        parser.error("--graph requires --query")
     if not args.index_all and not args.index_artifact and args.query is None:
         parser.error("Provide --index-all, --index-artifact, or --query")
     if args.query is not None and not args.query.strip():
         parser.error("--query must not be blank")
-    if args.limit < 1:
+    if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
 
     database: PostgresDatabase | None = None
@@ -156,6 +166,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
         if args.query is not None:
+            question_graph = None
+            if args.graph:
+                stage = "graph lookup"
+                if not settings.neo4j_password:
+                    raise SemanticSearchError("Set NEO4J_PASSWORD to use --graph")
+                neo4j = Neo4jDatabase(
+                    uri=settings.neo4j_uri,
+                    username=settings.neo4j_username,
+                    password=settings.neo4j_password.get_secret_value(),
+                    database=settings.neo4j_database,
+                )
+                try:
+                    question_graph = retrieve_question_graph(
+                        args.query,
+                        entities=PostgresEntityRepository(database),
+                        graph=Neo4jGraphRepository(neo4j),
+                        relationships=PostgresRelationshipRepository(database),
+                    )
+                finally:
+                    neo4j.dispose()
+
             stage = "search and canonical passage retrieval"
             report["matches"] = retrieve_passages(
                 args.query,
@@ -163,7 +194,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 store=store,
                 artifacts=artifacts,
                 evidence=evidence,
-                limit=args.limit,
+                limit=args.limit if args.limit is not None else settings.final_passage_limit,
+                question_graph=question_graph,
             )
             report["query"] = args.query
 
@@ -188,7 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as exc:
         print(json.dumps({"stage": stage, "error": str(exc)}))
         return 1
-    except (SQLAlchemyError, OSError, ValueError):
+    except (SQLAlchemyError, DriverError, Neo4jError, OSError, ValueError):
         print(json.dumps({
             "stage": stage,
             "error": (

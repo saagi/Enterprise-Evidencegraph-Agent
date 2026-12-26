@@ -138,9 +138,10 @@ checks cover canonical data, graph relationships, and vector storage.
 - Verified locally on 2026-12-26. The [fixture loader](GRAPH_PERSISTENCE.md#fixture-relationship-extraction)
   stores 17 deterministic links across four types in PostgreSQL. After replay,
   Neo4j traversal from PAY-1901 finds PRs #901, #902 and #903.
-- Compare the same question at the same retrieval limit with and without
-  graph traversal. Confirm that traversal adds a linked source passage
-  absent from the vector results and that the verified passage reaches the LLM.
+- Verified locally on 2026-12-27. At the same candidate count and final
+  limit, [combined retrieval](../README.md#compare-vector-and-graph-retrieval)
+  included PR #903's CI timeout once. Vector-only selection omitted it.
+- Confirm that the verified passage reaches the LLM.
 - Confirm that `POST /ask` cites that passage and Streamlit displays it.
   Check that a missing link produces no unsupported relationship claim
   and that existing semantic questions and follow-ups still work.
@@ -187,6 +188,7 @@ claimed as part of the first deployment.
 
 | Date | Change |
 | --- | --- |
+| 2026-12-27 | Verified the retrieval comparison. Model input, generated citations and Streamlit verification remain pending. |
 | 2026-12-26 | Verified fixture references through Neo4j replay. The model input, answer citation and Streamlit checks remain pending. |
 | 2026-12-26 | Required a cited answer using linked evidence before packaging so the first release demonstrates Neo4j retrieval alongside semantic search. |
 | 2026-12-20 | Recorded the verified API/Streamlit fixture baseline, both LLM providers, separate graph boundary, and pending application/model packaging requirements |

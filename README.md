@@ -153,7 +153,7 @@ Explore 14 interactive architecture diagrams covering system design, component-l
 - ✅ PostgreSQL persistence and semantic retrieval
 - ✅ Evidence-grounded answers with citations
 - ✅ Multi-turn conversational interface
-- ✅ [Standalone question lookup](docs/GRAPH_PERSISTENCE.md#question-lookup) with verified one-hop Neo4j links, separate from chat
+- ✅ [Combined retrieval](#compare-vector-and-graph-retrieval) with verified one-hop Neo4j links in the CLI
 - ✅ Interactive architecture explorer
 
 **Required before deployment**
@@ -252,6 +252,27 @@ To explore these links separately from chat, set `NEO4J_PASSWORD`,
 run `docker compose up -d neo4j`, wait for a healthy service, then run
 `python -m scripts.sync_graph`. The [graph verification query](docs/GRAPH_PERSISTENCE.md#initialize-and-replay)
 finds PRs #901, #902 and #903 from PAY-1901.
+
+### Compare vector and graph retrieval
+
+After indexing and replay, run both searches against the same data. Neither
+command calls an LLM.
+
+```bash
+python -m scripts.semantic_search --query "Can we close the duplicate payment incident PAY-1901?"
+python -m scripts.semantic_search --query "Can we close the duplicate payment incident PAY-1901?" --graph
+```
+
+Look for PR #903's intermittent CI timeout in the second result. On the
+sample data, it appeared once in the combined five passages and was absent
+from the vector-only five. Inspect `relationships` for the link and its source.
+A `null` score means the passage came only from the graph.
+
+`VECTOR_CANDIDATE_LIMIT` controls the Qdrant search size (default 15).
+`FINAL_PASSAGE_LIMIT` controls how many distinct passages are returned
+(default 5). Set either in the environment or `.env`. CLI `--limit` and
+the API request's `limit` override the final count. The API and Streamlit
+still use vector search without graph traversal.
 
 ### Launch the application
 

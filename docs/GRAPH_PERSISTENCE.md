@@ -5,9 +5,9 @@ projection. PostgreSQL and Neo4j do not share an atomic transaction.
 
 ## Current application boundary
 
-Graph persistence, replay, and one-hop traversal are implemented components.
-The current CLI, FastAPI, and Streamlit answer flow retrieves verified passages
-through PostgreSQL and Qdrant; it does not invoke Neo4j traversal.
+Graph persistence, replay, and one-hop traversal are implemented. The CLI
+supports [combined retrieval](../README.md#compare-vector-and-graph-retrieval)
+with `--graph`. FastAPI and Streamlit continue to use vector retrieval.
 
 `python -m scripts.ingest_fixtures` loads Jira tickets before GitHub PRs.
 It commits each artifact with its entities, events, evidence and explicit
@@ -102,8 +102,11 @@ Keep PAY-1842 and [PR #829](../tests/fixtures/github/PR-829.json) as the
 regression case. The PR explicitly identifies the ticket. The ticket's bare
 PR number lacks repository context, as described under [PR resolution](#pr-resolution).
 
-**Pending.** Recover supporting source passages from PostgreSQL using the
-verified links and combine them with semantic matches. Verify that
+**Verified locally.** The combined five passages include PR #903's explanation
+of the intermittent CI timeout once. With only five vector candidates,
+the graph still recovered that passage from PostgreSQL.
+
+**Pending.** Verify that
 the [answer generator](design/ANSWER_GENERATION.md#graph-grounded-answers)
 receives and cites evidence that vector search missed.
 
@@ -267,6 +270,8 @@ cases; with credentials configured, connection or authentication failures fail.
 
 ## Change history
 
+- 2026-12-27 — Verified combined passage selection and recovery of source
+  text outside the vector candidates. Changed PR bodies invalidate stale links.
 - 2026-12-27 — Verified standalone question lookup and directed traversal
   from both endpoints of all 17 fixture links. Added coverage for stale projections.
 - 2026-12-26 — Agreed to resolve standalone questions and check directed

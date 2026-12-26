@@ -2,11 +2,15 @@
 
 import hashlib
 import re
+from collections.abc import Iterator
 from typing import Any
 
+from app.config import get_settings
 from app.domain.entity_registry import identify_question_entity_ids
 from app.domain.interfaces import EntityRepository, GraphRepository
-from app.domain.models import DomainModel, Entity, Relationship, Source
+from app.domain.models import CanonicalArtifact, DomainModel, Entity, Relationship, Source
+from app.ingestion.chunking import ArtifactChunker
+from app.ingestion.processor import ArtifactProcessor
 from app.models.bge_embeddings import BGEEmbeddingGateway
 from app.storage.qdrant import QdrantVectorStore
 from app.storage.repositories import (
@@ -72,20 +76,116 @@ def retrieve_passages(
     store: QdrantVectorStore,
     artifacts: PostgresArtifactRepository,
     evidence: PostgresEvidenceRepository,
-    limit: int = 5,
+    limit: int | None = None,
+    question_graph: QuestionGraph | None = None,
 ) -> list[dict[str, Any]]:
-    """Search an initialized vector store and return verified source passages.
+    """Combine ranked vector matches with verified one-hop passages for this question.
 
-    The caller initializes and owns the model, vector store, and repositories.
-    This function does not index records or create database resources.
+    Pass the result of retrieve_question_graph for the same standalone question
+    to include linked records. Omit it for a vector-only comparison.
     """
     if not isinstance(question, str) or not question.strip():
         raise ValueError("Question must not be blank")
+    settings = get_settings()
+    if limit is None:
+        limit = settings.final_passage_limit
     if type(limit) is not int or limit < 1:
         raise ValueError("Search limit must be a positive integer")
 
-    matches = store.search(embedding.embed_query(question), limit=limit)
-    return [_hydrate(match, artifacts, evidence) for match in matches]
+    matches = store.search(
+        embedding.embed_query(question), limit=max(limit, settings.vector_candidate_limit)
+    )
+    # Artifact and evidence copies can have different offsets and point IDs.
+    # Keep the highest-ranked verified citation for each exact source/text pair.
+    ranked: dict[tuple[str, str], dict[str, Any]] = {}
+    for match in matches:
+        passage = _hydrate(match, artifacts, evidence)
+        ranked.setdefault((passage["artifact_id"], passage["text"]), passage)
+
+    if not question_graph or not question_graph.relationships:
+        return list(ranked.values())[:limit]
+
+    linked: dict[tuple[str, str], dict[str, Any]] = {}
+    chunker = ArtifactChunker(embedding.tokenizer)
+    for passage in _linked_passages(question_graph, artifacts, evidence, chunker):
+        key = (passage["artifact_id"], passage["text"])
+        if key in ranked:
+            ranked[key]["relationships"] = passage["relationships"]
+        linked.setdefault(key, ranked.get(key, passage))
+
+    # Protect the best semantic result, then give each linked artifact one slot.
+    selected = {}
+    if ranked:
+        first = next(iter(ranked))
+        selected[first] = ranked[first]
+    covered = {key[0] for key in selected}
+    for key, passage in linked.items():
+        if key[0] not in covered:
+            selected[key] = passage
+            covered.add(key[0])
+    for candidates in (ranked, linked):
+        for key, passage in candidates.items():
+            selected.setdefault(key, passage)
+    return list(selected.values())[:limit]
+
+
+def _linked_passages(
+    graph: QuestionGraph,
+    artifacts: PostgresArtifactRepository,
+    evidence: PostgresEvidenceRepository,
+    chunker: ArtifactChunker,
+) -> Iterator[dict[str, Any]]:
+    """Recheck source claims before using incident links to recover canonical text."""
+    entities = [*graph.neighbors, *graph.seeds]
+    sources: dict[str, CanonicalArtifact] = {}
+    for entity in entities:
+        artifact = artifacts.get_artifact(f"artifact:{entity.id}")
+        if artifact is None:
+            continue
+        if artifact.source != entity.source or artifact.source_id != entity.source_id:
+            raise SemanticSearchError("Graph artifact ownership is invalid")
+        sources[entity.id] = artifact
+
+    # Both stores can still contain a previously extracted link after a PR edit.
+    current = {}
+    for entity in entities:
+        source = sources.get(entity.id)
+        if source is not None and source.source == Source.GITHUB:
+            for link in ArtifactProcessor.extract_pr_relationships(source, entity, entities):
+                current[(link.source_entity_id, link.relationship_type, link.target_entity_id)] = (
+                    link.provenance
+                )
+
+    by_entity: dict[str, list[dict[str, Any]]] = {}
+    for link in graph.relationships:
+        start, end = link.source_entity_id, link.target_entity_id
+        if start not in sources or end not in sources:
+            continue
+        if current.get((start, link.relationship_type, end)) != link.provenance:
+            continue
+        for endpoint in (start, end):
+            by_entity.setdefault(endpoint, []).append(link.model_dump(mode="json"))
+
+    for entity_id, artifact in sources.items():
+        if entity_id not in by_entity:
+            continue
+        owned = [
+            item for item in evidence.get_evidence_for_entity(entity_id)
+            if item.location is not None and item.location.artifact_id == artifact.id
+        ]
+        for chunk in chunker.chunk(artifact, owned):
+            yield {
+                "artifact_id": artifact.id,
+                "evidence_id": chunk.evidence_id,
+                "source": artifact.source.value,
+                "title": artifact.title,
+                "source_path": chunk.source_path,
+                "start_offset": chunk.start_offset,
+                "end_offset": chunk.end_offset,
+                "score": None,
+                "text": chunk.text,
+                "relationships": by_entity[entity_id],
+            }
 
 
 def _hydrate(

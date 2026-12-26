@@ -13,8 +13,8 @@ remains authoritative for actual behavior.
 | Answers, API, interface, and conversation | [Answer generation](ANSWER_GENERATION.md) | OpenAI/Gemini gateways, FastAPI, dark Streamlit chat, bounded conversation context, and source references implemented; local fixture flow verified. Broader groundedness evaluation remains pending. |
 
 The current answer endpoint uses semantic retrieval and PostgreSQL verification.
-[Standalone question lookup](../GRAPH_PERSISTENCE.md#question-lookup) verifies
-one-hop Neo4j links separately. Before Docker packaging,
+[Combined CLI retrieval](../../README.md#compare-vector-and-graph-retrieval)
+uses verified one-hop links to recover missing source passages. Before Docker packaging,
 the agent must use linked evidence in a cited answer. See the
 [answer design](ANSWER_GENERATION.md#graph-grounded-answers) and
 [deployment checks](../DEPLOYMENT_PLAN.md#before-application-packaging).

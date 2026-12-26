@@ -52,6 +52,14 @@ class Settings(BaseSettings):
     )
     qdrant_timeout_seconds: float = Field(default=30.0, gt=0)
 
+    vector_candidate_limit: int = Field(default=15, ge=1)
+    final_passage_limit: int = Field(default=5, ge=1, le=20)
+
+    neo4j_uri: str = "bolt://127.0.0.1:7687"
+    neo4j_username: str = "neo4j"
+    neo4j_password: SecretStr | None = Field(default=None, repr=False)
+    neo4j_database: str = "neo4j"
+
 
 @lru_cache
 def get_settings() -> Settings:

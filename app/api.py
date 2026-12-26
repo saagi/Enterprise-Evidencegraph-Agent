@@ -38,7 +38,12 @@ class AskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(min_length=1, max_length=5000, strict=True)
-    limit: int = Field(default=5, ge=1, le=20, strict=True)
+    limit: int = Field(
+        default_factory=lambda: get_settings().final_passage_limit,
+        ge=1,
+        le=20,
+        strict=True,
+    )
     context: ConversationContext | None = None
 
     @field_validator("question")

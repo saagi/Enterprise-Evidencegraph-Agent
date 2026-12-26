@@ -4,7 +4,10 @@ import math
 import re
 from collections.abc import Sequence
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from transformers import PreTrainedTokenizerBase
 
 
 class BGEEmbeddingError(RuntimeError):
@@ -44,6 +47,7 @@ class BGEEmbeddingGateway:
             raise BGEEmbeddingError("The pinned BGE model could not be loaded") from None
         if dimension != self.dimensions or sequence_length != self.max_tokens:
             raise BGEEmbeddingError("The loaded BGE model has incompatible dimensions or limits")
+        self.tokenizer: PreTrainedTokenizerBase = self._model.tokenizer
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """Embed already-prefixed passages without adding a query instruction."""

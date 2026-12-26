@@ -11,7 +11,8 @@ groundedness evaluation, and persistent sessions remain pending.
 
 The implemented local flow connects verified semantic-search passages to the
 provider-independent LLM gateway, with CLI, HTTP, and temporary browser-chat
-interfaces. The current answer flow does not query Neo4j.
+interfaces. The CLI can opt into graph retrieval with `--graph`. FastAPI
+and Streamlit still use semantic retrieval alone.
 
 ## Graph-grounded answers
 
@@ -29,9 +30,30 @@ an explicit relationship and recover the source that supports it.
 3. Supply the verified passages to the LLM. Keep the existing per-answer
    citation mapping so readers can inspect the supporting text in chat.
 
-The implemented [question lookup](../GRAPH_PERSISTENCE.md#question-lookup) takes a standalone
-question after any conversation resolution. Keep it separate from passage
-selection until linked evidence can be verified and combined with search results.
+### Combined retrieval
+
+**Implemented on 2026-12-27.** Use the standalone
+question for vector search and [one-hop lookup](../GRAPH_PERSISTENCE.md#question-lookup).
+Configure the vector candidate count and final passage limit separately
+in `app/config.py`. Fetch at least as many candidates as the requested limit.
+
+Verify passages against PostgreSQL. Merge identical text within each
+artifact while retaining source offsets and relationship provenance.
+Keep the top semantic match, cover distinct linked artifacts, then fill
+remaining slots in semantic rank order. Without verified links, use
+semantic matches alone. Compare both paths with the same candidate count
+and final limit to isolate the effect of graph traversal.
+
+For graph retrieval, recheck each link against its current PR body using the
+same deterministic rules as ingestion. An old link can survive an edit in
+both databases. Skip links that no longer have matching source evidence.
+Use the indexing chunker for linked records. Keep a vector score only when
+the same text from that artifact also came from vector search.
+
+The CLI passes the verified question graph to `retrieve_passages` when
+`--graph` is present. The result retains directed relationships on matching
+passages. The answer generator currently uses the existing citation fields.
+Passing relationship context to the model and verifying citations remain pending.
 
 ### PAY-1901 acceptance scenario
 
@@ -48,6 +70,11 @@ The two copies of that passage ranked 13th and 15th out of 49.
 preserved the PR #903 reference to PAY-1901, including its direction and
 source offsets. Starting at the ticket, Neo4j finds all three linked PRs.
 The reference locates a PR. Its body supplies the CI evidence.
+
+**Verified combined retrieval, 2026-12-27.** With the same 15 candidates
+and five final slots, vector-only selection omitted the CI timeout. Combined
+selection returned it once at position three. A separate run with only five
+vector candidates recovered it directly from PostgreSQL through the graph.
 
 **Pending answer verification.** Use the same fixtures, question and limit
 of five for both runs. The answer can already recommend keeping the ticket
@@ -73,7 +100,7 @@ BM25, reranking, and LangGraph orchestration remain later work.
 | Area | Implemented behavior |
 | --- | --- |
 | Entry point | The CLI supports --answer with --query; search-only usage makes no LLM calls. FastAPI exposes /ask, and Streamlit calls that endpoint. |
-| Input | The question and passages retrieved from PostgreSQL and hash-verified by app/retrieval.py, shared by the CLI and API. |
+| Input | The question and verified PostgreSQL passages. Vector matches undergo hash checks. Optional CLI graph matches use canonical records and revalidated link provenance. |
 | Generation | LLMGateway.generate_structured is implemented by the OpenAI and Gemini adapters. |
 | Provider selection | Use llm_provider to select the adapter through a small factory. Preserve openai as the default; gemini is an explicit opt-in. The factory manages client cleanup and rejects unsupported providers without silent fallback. |
 | Gemini configuration | GEMINI_API_KEY and GEMINI_MODEL are separate from existing OpenAI settings. No Gemini model is selected by default. |
@@ -243,6 +270,9 @@ milestones and [project context](../PROJECT_CONTEXT.md) for the current resume p
 
 | Date | Change |
 | --- | --- |
+| 2026-12-27 | Verified combined retrieval on PAY-1901 with equal vector budgets, plus a separate graph-only recovery of the CI blocker. |
+| 2026-12-27 | Chose to recheck deterministic link evidence on read because replay does not remove stale links. |
+| 2026-12-27 | Separated candidate and final passage limits in the retrieval design to improve source coverage while bounding model input. |
 | 2026-12-27 | Verified question lookup through both stores, including the incoming PR #903 link. Recovering its CI passage and citing it in an answer remain pending. |
 | 2026-12-26 | Agreed to use deterministic standalone question lookup and one-hop graph traversal before integrating linked passages into answers. |
 | 2026-12-26 | Recorded the verified incoming PR references separately from the pending graph-assisted answer and citation checks. |

@@ -3,6 +3,21 @@
 The newest entry is the current resume point. Earlier entries preserve the
 implementation status and verification results observed on their dates.
 
+## 2026-12-27: Linked evidence and combined retrieval verified
+
+The [CLI comparison](../README.md#compare-vector-and-graph-retrieval) used
+local BGE, Qdrant, PostgreSQL and Neo4j. With 15 vector candidates and a
+five-passage limit, PAY-1901's CI blocker appeared once at position three
+with graph traversal and was absent from the vector-only five. The graph
+also recovered it when only five vector candidates were requested.
+
+The same run verified source offsets, directed provenance, the merged fix,
+rollback, rejected workaround and fallback for an unscoped PR. The
+[integration scenario](../tests/integration/test_graph_projection_integration.py)
+checks duplicate and missing vectors, explicit limits and stale link evidence.
+All 211 tests passed. No LLM or browser was involved in this comparison.
+The [next milestone](#next-milestone) is a cited answer using the linked passage.
+
 ## 2026-12-27: Standalone question lookup verified
 
 [Question lookup](GRAPH_PERSISTENCE.md#question-lookup) resolved all four
@@ -64,15 +79,14 @@ the open regression tests, but the results omitted PR #903's explanation
 of the CI timeout. The two copies of that passage ranked 13th and 15th
 when the search covered all 49 points.
 
-To repeat the vector-only check against the indexed fixtures, run
+To check the current deduplicated vector results against the indexed fixtures, run
 
 ```bash
 python -m scripts.semantic_search --query "Can we close the duplicate payment incident PAY-1901?" --limit 5
 ```
 
-Use `--limit 49` to inspect the full ranking for this fixture set. Keep
-the comparison with graph retrieval at five. Rankings can change with
-the corpus, so capture the baseline again when comparing both paths.
+The original ranking above predates deduplication. The CLI now combines
+identical text from the same artifact, even for a larger `--limit`.
 
 ### Verification on 2026-12-26
 
@@ -99,9 +113,9 @@ These baseline checks preceded deterministic relationship extraction.
 - [x] Populate and verify relationships for representative Jira/GitHub fixtures.
 - [x] Resolve explicit Jira keys and repository-scoped PRs in standalone questions.
 - [x] Retrieve one-hop neighbors and verify directed relationships against PostgreSQL.
-- [ ] Recover the supporting source passages from the linked records.
-- [ ] Combine graph and vector retrieval results and remove duplicates.
-- [ ] Verify supporting evidence against authoritative PostgreSQL records.
+- [x] Recover the supporting source passages from the linked records.
+- [x] Combine graph and vector retrieval results and remove duplicates.
+- [x] Verify supporting evidence against authoritative PostgreSQL records.
 - [ ] Supply verified graph-derived evidence to the LLM.
 - [ ] Preserve source citations and relationship provenance.
 - [ ] Verify the complete investigation through FastAPI and Streamlit.
@@ -116,9 +130,9 @@ These baseline checks preceded deterministic relationship extraction.
 
 ### Resume here
 
-Use the [question lookup](GRAPH_PERSISTENCE.md#question-lookup) to recover
-PR #903's CI timeout passage from PostgreSQL. Verify that the passage reaches
-the model once within the five-result limit and appears in a cited answer.
+Pass the verified graph-derived passages and relationship context into
+answer generation. Verify that PR #903's CI timeout reaches the model
+once and that the answer cites it in FastAPI and Streamlit.
 
 ## 2026-12-20: Multi-turn chat, expanded fixtures, and documentation audit
 

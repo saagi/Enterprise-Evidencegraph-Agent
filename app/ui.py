@@ -16,7 +16,7 @@ def request_answer(
     context: ConversationContext | None = None,
 ) -> GroundedAnswer:
     """Request and validate an answer from the configured API."""
-    payload: dict[str, object] = {"question": question, "limit": 5}
+    payload: dict[str, object] = {"question": question}
     if context is not None:
         payload["context"] = context.model_dump(mode="json")
     base_url = os.getenv(

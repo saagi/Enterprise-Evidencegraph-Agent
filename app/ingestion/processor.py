@@ -167,7 +167,7 @@ class ArtifactProcessor:
             relationship_candidates = relationship_result.candidates
             relationships = relationship_result.relationships
         elif primary_entity is not None and primary_entity.type == EntityType.GITHUB_PR:
-            relationships = self._pr_relationships(artifact, primary_entity, entities)
+            relationships = self.extract_pr_relationships(artifact, primary_entity, entities)
 
         # ---------------------------------------------------------
         # 6. Return processing result
@@ -184,7 +184,7 @@ class ArtifactProcessor:
         )
 
     @staticmethod
-    def _pr_relationships(
+    def extract_pr_relationships(
         artifact: CanonicalArtifact,
         pr: Entity,
         entities: list[Entity],

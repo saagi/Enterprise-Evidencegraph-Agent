@@ -25,6 +25,8 @@ The fixture loader stores 17 directed links in PostgreSQL. These include
 seven Jira references, seven PR mentions, two implementations and one
 discussion. The [standalone question lookup](GRAPH_PERSISTENCE.md#question-lookup)
 resolves Jira keys and scoped PRs and verifies one-hop links against PostgreSQL.
+The [CLI comparison](../README.md#compare-vector-and-graph-retrieval) uses
+`--graph` to include passages from those links in the final selection.
 The answer endpoint does not use graph traversal, hybrid retrieval, or LangGraph.
 
 The user verified the local API, dark interface, multi-turn follow-ups, and
@@ -44,7 +46,7 @@ production readiness or broad retrieval/answer quality.
 | app/ingestion/chunking.py | Source-aware passages with original character offsets, Source/Title/Section prefixes, and section-local overlap |
 | app/models/bge_embeddings.py | Local CPU BGE-small document/query embeddings with explicit model revision and input/vector validation |
 | app/storage/qdrant.py | Collection compatibility checks and deterministic vector upserts containing canonical references and hashes |
-| app/retrieval.py | Verified semantic passages and a separate deterministic question lookup returning canonical entities and directed links |
+| app/retrieval.py | Deterministic question lookup, linked source recovery, vector verification, deduplication and bounded passage selection |
 | app/models/gateway.py, factory.py, openai_gateway.py, gemini_gateway.py | Provider-independent structured generation with explicit OpenAI/Gemini selection and connection cleanup |
 | app/answering.py | Generate answers from verified passages and resolve source labels into application-owned citations |
 | app/conversation.py | Bounded conversation context and standalone-question resolution or clarification |
@@ -63,6 +65,13 @@ active embedding path.
   target overlap is 64 tokens within a source section.
 - Query instruction is added to queries only.
 - Qdrant collection defaults to evidencegraph_bge_small_v1.
+- `VECTOR_CANDIDATE_LIMIT` defaults to 15. Search requests at least the
+  requested final count. `FINAL_PASSAGE_LIMIT` defaults to 5. Streamlit
+  inherits the API default. CLI and API callers can override the final count.
+- Combined retrieval keeps the top semantic passage and offers one slot to
+  each distinct linked artifact before filling remaining slots in rank order.
+  Identical text is deduplicated within the same artifact. A graph-only
+  passage has a null score and retains directed link provenance.
 - Vector payloads contain canonical IDs, source locations, and hashes.
   Passage bodies are reloaded from PostgreSQL.
 - Repeated unchanged upserts reuse point IDs, but embedding inference is
@@ -160,11 +169,10 @@ is read from the UI process environment.
 ## Verification Status
 
 On 2026-12-27, standalone questions about all 11 sample entities recovered
-all 17 directed links from both endpoints. The PAY-1901 question reached
-PR #903. Its CI passage has yet to enter the answer flow. All 210 tests
-passed. Ruff passed on the seven Python files involved in this step.
-Targeted Mypy reported six existing errors in the PostgreSQL and Qdrant
-storage modules.
+all 17 directed links from both endpoints. Combined retrieval surfaced
+PR #903's CI timeout once within five results. The same vector-only search
+missed it. All 211 tests passed. Targeted Mypy reported six existing errors
+in the PostgreSQL and Qdrant storage modules.
 
 The [2026-12-26 audit](PROGRESS.md#verification-on-2026-12-26) verified all
 49 indexed passages against PostgreSQL. FastAPI used live retrieval and a
@@ -181,10 +189,8 @@ reported 19 errors in existing test helpers and persistence code.
 ## Remaining Work and Limits
 
 1. Verify the [PAY-1901 investigation](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario).
-   Recover source passages for the verified incoming PR references,
-   combine graph and vector passages, remove duplicates and verify the
-   source text against PostgreSQL. Confirm
-   the citation through FastAPI and Streamlit. Test missing links and retain
+   Supply verified combined passages and relationship context to the LLM.
+   Confirm the citation through FastAPI and Streamlit. Test missing links and retain
    PAY-1842 and PR #829 as the regression case.
 2. Once verified locally, package the API, Streamlit, scripts, fixtures, and
    pinned BGE artifacts for Docker.
@@ -197,7 +203,7 @@ reported 19 errors in existing test helpers and persistence code.
 6. Later add BM25 keyword search, broader graph investigation, reranking, LangGraph,
    live connectors, and operational hardening.
 
-Known limits include duplicate artifact/evidence passages in retrieval,
+Known limits include overlapping passages with different text,
 upsert-only vector/graph projections, no deletion propagation, no durable
 embedding cache or retry workflow, no source-version ordering guard, and no
 application authentication. Graph replay is a materialized full snapshot.

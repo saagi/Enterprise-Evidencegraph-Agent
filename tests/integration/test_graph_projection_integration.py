@@ -1,3 +1,4 @@
+import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app import retrieval
+from app.config import get_settings
 from app.domain.entity_registry import create_default_entity_registry
 from app.domain.models import (
     CanonicalArtifact,
@@ -38,7 +40,12 @@ from app.storage.graph_projection import PostgresGraphProjection
 from app.storage.neo4j import Neo4jDatabase
 from app.storage.neo4j_repositories import Neo4jEntityRepository, Neo4jGraphRepository
 from app.storage.postgres import PostgresDatabase
-from app.storage.repositories import PostgresEntityRepository, PostgresRelationshipRepository
+from app.storage.repositories import (
+    PostgresArtifactRepository,
+    PostgresEntityRepository,
+    PostgresEvidenceRepository,
+    PostgresRelationshipRepository,
+)
 from app.storage.schema import ArtifactRow, EntityRow, EventRow, EvidenceRow, RelationshipRow
 
 
@@ -101,7 +108,7 @@ def postgres(records):
         )
     )
     RelationshipRow.__table__.create(database.engine, checkfirst=True)
-    artifact, entities, _ = records
+    _, entities, _ = records
     ids = [entity.id for entity in entities]
     try:
         yield database
@@ -114,7 +121,8 @@ def postgres(records):
                     delete(EvidenceRow).where(EvidenceRow.entity_ids.contains([entity_id]))
                 )
             session.execute(delete(EntityRow).where(EntityRow.id.in_(ids)))
-            session.execute(delete(ArtifactRow).where(ArtifactRow.id == artifact.id))
+            artifact_ids = [f"artifact:{entity_id}" for entity_id in ids]
+            session.execute(delete(ArtifactRow).where(ArtifactRow.id.in_(artifact_ids)))
         database.dispose()
 
 
@@ -345,6 +353,88 @@ def test_question_traverses_only_current_canonical_links(postgres, projection, r
     assert result.seeds == [ticket]
     assert result.neighbors == []
     assert result.relationships == []
+
+
+def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
+    postgres, projection, records, monkeypatch
+):
+    """A PR's blocker must reach the final results once, even outside the vector shortlist."""
+    artifact, entities, fix = records
+    ticket, pr = entities
+    question = f"Can we close {ticket.source_id}?"
+    body = f"Regression coverage for {ticket.source_id}. CI times out waiting for a webhook."
+    pr_artifact = artifact.model_copy(update={
+        "id": f"artifact:{pr.id}", "source": pr.source, "source_id": pr.source_id,
+        "artifact_type": "github_pr", "title": pr.name, "content": {"body": body},
+    })
+    artifact = artifact.model_copy(update={
+        "content": {"description": "Duplicate payments", "comments": [{"body": "Still open"}]},
+    })
+    start = body.index(ticket.source_id)
+    reference = fix.model_copy(update={
+        "source_entity_id": pr.id, "target_entity_id": ticket.id,
+        "relationship_type": RelationshipType.REFERENCES,
+        "provenance": {
+            "artifact_id": pr_artifact.id, "source_path": "/content/body",
+            "start_offset": start, "end_offset": start + len(ticket.source_id),
+            "evidence_text": ticket.source_id, "method": "explicit_jira_reference",
+        },
+    })
+    artifacts = PostgresArtifactRepository(postgres)
+    artifacts.upsert(pr_artifact)
+    PostgresPersistenceService(postgres, projection.replay).persist(
+        artifact, ProcessingResult(
+            artifact_id=artifact.id, entities=entities, relationships=[reference]
+        ),
+    )
+    graph = retrieval.retrieve_question_graph(
+        question, entities=PostgresEntityRepository(postgres), graph=projection.graph,
+        relationships=PostgresRelationshipRepository(postgres),
+    )
+    embedding = MagicMock()
+    embedding.tokenizer.return_value = {"input_ids": [1, 2, 3]}
+    store = MagicMock()
+    monkeypatch.setattr(get_settings(), "vector_candidate_limit", 4)
+    monkeypatch.setattr(get_settings(), "final_passage_limit", 2)
+
+    def match(owner, path, section, text, score):
+        prefix = f"Source: {owner.source.value}\nTitle: {owner.title}\nSection: {section}\n\n"
+        return {"score": score, "payload": {
+            "artifact_id": owner.id, "source_path": path, "start_offset": 0,
+            "end_offset": len(text), "text_hash": hashlib.sha256(text.encode()).hexdigest(),
+            "input_hash": hashlib.sha256((prefix + text).encode()).hexdigest(),
+        }}
+
+    top = match(artifact, "/content/description", "Description", "Duplicate payments", 0.9)
+    comment = match(artifact, "/content/comments/0/body", "Comment", "Still open", 0.8)
+    low = match(pr_artifact, "/content/body", "Body", body, 0.4)
+    store.search.return_value = [top, top, comment, low]
+
+    def search(**options):
+        return retrieval.retrieve_passages(
+            question, embedding=embedding, store=store, artifacts=artifacts,
+            evidence=PostgresEvidenceRepository(postgres), **options,
+        )
+
+    baseline = search()
+    assert [p["text"] for p in baseline] == ["Duplicate payments", "Still open"]
+    assert store.search.call_args.kwargs["limit"] == 4
+    for include_pr in (True, False):
+        store.search.return_value = [top, top, comment] + ([low] if include_pr else [])
+        combined = search(question_graph=graph)
+        assert [p["text"] for p in combined] == ["Duplicate payments", body]
+        linked = combined[1]
+        assert linked["artifact_id"] == pr_artifact.id
+        assert body[linked["start_offset"]:linked["end_offset"]] == linked["text"]
+        assert linked["relationships"] == [reference.model_dump(mode="json")]
+        assert linked["score"] == (0.4 if include_pr else None)
+
+    assert len(search(question_graph=graph, limit=1)) == 1
+    search(limit=6)
+    assert store.search.call_args.kwargs["limit"] == 6
+    # A reingested body can invalidate an old upsert-only link in both stores.
+    artifacts.upsert(pr_artifact.model_copy(update={"content": {"body": "Unrelated change"}}))
+    assert search(question_graph=graph) == baseline
 
 
 def test_concurrent_replay_waits_and_projects_latest_committed_snapshot(
