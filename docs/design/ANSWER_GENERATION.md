@@ -1,6 +1,6 @@
 # Answer Generation and Session Chat
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 Status: CLI, FastAPI, and dark Streamlit multi-turn chat are implemented.
 The user verified the local answer, follow-up, and expanded-fixture flows live.
@@ -15,7 +15,7 @@ interfaces. The current answer flow does not query Neo4j.
 
 ## Graph-grounded answers
 
-**Agreed on 2026-12-26. Implementation pending.** Verify one linked Jira and
+**Agreed on 2026-12-26. Answer integration pending.** Verify one linked Jira and
 GitHub investigation before Docker packaging. Vector search can miss a
 related pull request when the question uses different wording. A graph
 lookup adds work to each linked investigation, but lets the agent follow
@@ -29,6 +29,10 @@ an explicit relationship and recover the source that supports it.
 3. Supply the verified passages to the LLM. Keep the existing per-answer
    citation mapping so readers can inspect the supporting text in chat.
 
+The implemented [question lookup](../GRAPH_PERSISTENCE.md#question-lookup) takes a standalone
+question after any conversation resolution. Keep it separate from passage
+selection until linked evidence can be verified and combined with search results.
+
 ### PAY-1901 acceptance scenario
 
 > Can we close the duplicate payment incident PAY-1901?
@@ -40,12 +44,17 @@ already says regression validation is incomplete. The missing detail is
 reports an intermittent CI timeout while waiting for webhook acknowledgement.
 The two copies of that passage ranked 13th and 15th out of 49.
 
-**Pending graph verification.** Use the same fixtures, question and limit
+**Verified graph data.** The [fixture replay](../PROGRESS.md#deterministic-pr-references)
+preserved the PR #903 reference to PAY-1901, including its direction and
+source offsets. Starting at the ticket, Neo4j finds all three linked PRs.
+The reference locates a PR. Its body supplies the CI evidence.
+
+**Pending answer verification.** Use the same fixtures, question and limit
 of five for both runs. The answer can already recommend keeping the ticket
 open from Jira alone. To demonstrate what the graph adds, verify each step.
 
-1. Trace the Neo4j relationship from PAY-1901 to PR #903 and confirm its
-   identity, direction and source in PostgreSQL.
+1. Resolve the standalone question to PAY-1901 and follow the incoming
+   reference from PR #903. Confirm its identity and source in PostgreSQL.
 2. Verify that the PR passage reaches the model once after combining the
    results. Preserve its citation even when both paths find the same text.
 3. Confirm that `POST /ask` explains the CI timeout and cites PR #903 for
@@ -234,6 +243,9 @@ milestones and [project context](../PROJECT_CONTEXT.md) for the current resume p
 
 | Date | Change |
 | --- | --- |
+| 2026-12-27 | Verified question lookup through both stores, including the incoming PR #903 link. Recovering its CI passage and citing it in an answer remain pending. |
+| 2026-12-26 | Agreed to use deterministic standalone question lookup and one-hop graph traversal before integrating linked passages into answers. |
+| 2026-12-26 | Recorded the verified incoming PR references separately from the pending graph-assisted answer and citation checks. |
 | 2026-12-26 | Selected PAY-1901 and PR #903 to demonstrate a specific gap in the five-result search. Retained PAY-1842 and PR #829 for regression testing. |
 | 2026-12-26 | Moved graph-grounded answers ahead of packaging to verify cross-source evidence and citations in the first release. |
 | 2026-12-20 | Reconciled implemented multi-turn API/UI behavior, evidence snapshots, context limits, provider calls, and actual verification scope with source code |

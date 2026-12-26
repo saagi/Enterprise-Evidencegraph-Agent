@@ -1,13 +1,20 @@
+import re
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.domain.entity_registry import EntityIdentificationRegistry
+from app.domain.entity_registry import (
+    GITHUB_PR_URL_PATTERN,
+    EntityIdentificationRegistry,
+    normalize_github_pr_url,
+)
 from app.domain.models import (
     CanonicalArtifact,
     Entity,
+    EntityType,
     Event,
     Evidence,
     Relationship,
+    RelationshipType,
     Source,
 )
 from app.domain.services import (
@@ -60,10 +67,11 @@ class ArtifactProcessor:
         self._relationship_extractor = relationship_extractor
 
     def process(
-    self,
-    artifact: CanonicalArtifact,
-    primary_entity: Entity | None = None,
-) -> ProcessingResult:
+        self,
+        artifact: CanonicalArtifact,
+        primary_entity: Entity | None = None,
+    ) -> ProcessingResult:
+        """Process an artifact, using explicit PR references by default."""
         # ---------------------------------------------------------
         # 1. Identify entity mentions
         # ---------------------------------------------------------
@@ -144,34 +152,22 @@ class ArtifactProcessor:
             )
 
         # ---------------------------------------------------------
-        # 5. Extract semantic relationships (optional LLM)
+        # 5. Use the configured extractor or deterministic PR references.
         # ---------------------------------------------------------
 
-        relationship_candidates: list[
-            RelationshipCandidate
-        ] = []
-
+        relationship_candidates: list[RelationshipCandidate] = []
         relationships: list[Relationship] = []
 
-        if (
-            self._relationship_extractor is not None
-            and primary_entity is not None
-        ):
-            relationship_result = (
-                self._relationship_extractor.extract(
-                    artifact=artifact,
-                    primary_entity=primary_entity,
-                    resolutions=resolutions,
-                )
+        if primary_entity is not None and self._relationship_extractor is not None:
+            relationship_result = self._relationship_extractor.extract(
+                artifact=artifact,
+                primary_entity=primary_entity,
+                resolutions=resolutions,
             )
-
-            relationship_candidates = (
-                relationship_result.candidates
-            )
-
-            relationships = (
-                relationship_result.relationships
-            )
+            relationship_candidates = relationship_result.candidates
+            relationships = relationship_result.relationships
+        elif primary_entity is not None and primary_entity.type == EntityType.GITHUB_PR:
+            relationships = self._pr_relationships(artifact, primary_entity, entities)
 
         # ---------------------------------------------------------
         # 6. Return processing result
@@ -186,6 +182,85 @@ class ArtifactProcessor:
             relationship_candidates=relationship_candidates,
             relationships=relationships,
         )
+
+    @staticmethod
+    def _pr_relationships(
+        artifact: CanonicalArtifact,
+        pr: Entity,
+        entities: list[Entity],
+    ) -> list[Relationship]:
+        """Extract explicit claims from a PR body with resolved endpoints."""
+        body = artifact.content.get("body")
+        if artifact.source != Source.GITHUB or not isinstance(body, str) or not body:
+            return []
+
+        links: dict[str, Relationship] = {}
+
+        def add_link(
+            source: Entity,
+            kind: RelationshipType,
+            target: Entity,
+            match: re.Match[str],
+            method: str,
+        ) -> None:
+            link_id = f"relationship:{source.id}:{kind.value}:{target.id}"
+            if link_id in links:
+                return
+            links[link_id] = Relationship(
+                id=link_id,
+                source_entity_id=source.id,
+                relationship_type=kind,
+                target_entity_id=target.id,
+                confidence=1.0,
+                provenance={
+                    "artifact_id": artifact.id,
+                    "method": method,
+                    "source_path": "/content/body",
+                    "start_offset": match.start(),
+                    "end_offset": match.end(),
+                    "evidence_text": match.group(),
+                },
+                observed_at=artifact.updated_at,
+                created_at=artifact.updated_at,
+            )
+
+        for ticket in entities:
+            if ticket.type != EntityType.JIRA_TICKET or ticket.source != Source.JIRA:
+                continue
+            # Resolution also sees titles. Require a whole key in the body itself.
+            key = rf"\b{re.escape(ticket.source_id)}\b"
+            match = re.search(key, body, re.IGNORECASE)
+            if match is None:
+                continue
+            add_link(pr, RelationshipType.REFERENCES, ticket, match, "explicit_jira_reference")
+
+            # Only direct declarations qualify. A closed PR can still be unmerged.
+            if artifact.content.get("merged") is True:
+                fix = re.search(
+                    rf"^[ \t]*(?:Fixes|Resolves)[ \t]+{key}", body, re.IGNORECASE | re.MULTILINE
+                )
+                if fix:
+                    add_link(ticket, RelationshipType.IMPLEMENTED_BY, pr, fix, "merged_pr_fix")
+            discussion = re.search(
+                rf"^[ \t]*(?:Proposed workaround for|Discusses)[ \t]+{key}",
+                body,
+                re.IGNORECASE | re.MULTILINE,
+            )
+            if discussion:
+                add_link(
+                    ticket, RelationshipType.DISCUSSED_IN, pr, discussion, "explicit_discussion"
+                )
+
+        other_prs = {
+            entity.id: entity
+            for entity in entities
+            if entity.type == EntityType.GITHUB_PR and entity.id != pr.id
+        }
+        for url in GITHUB_PR_URL_PATTERN.finditer(body):
+            target = other_prs.get(normalize_github_pr_url(url.group()))
+            if target is not None:
+                add_link(pr, RelationshipType.MENTIONS, target, url, "explicit_pr_url")
+        return list(links.values())
 
     def _get_resolved_entities(
         self,

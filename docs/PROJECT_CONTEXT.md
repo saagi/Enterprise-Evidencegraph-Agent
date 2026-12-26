@@ -1,6 +1,6 @@
 # Enterprise EvidenceGraph Agent — Project Context
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Primary Delivery Intent
 
@@ -21,8 +21,11 @@ Synthetic Jira/GitHub JSON → canonical ingestion → PostgreSQL →
 source-aware chunking → pinned BGE embeddings → Qdrant →
 PostgreSQL-verified passages → configured LLM → FastAPI → Streamlit chat.
 
-Neo4j projection and one-hop traversal are implemented separately. The current
-answer endpoint does not use graph traversal, hybrid retrieval, or LangGraph.
+The fixture loader stores 17 directed links in PostgreSQL. These include
+seven Jira references, seven PR mentions, two implementations and one
+discussion. The [standalone question lookup](GRAPH_PERSISTENCE.md#question-lookup)
+resolves Jira keys and scoped PRs and verifies one-hop links against PostgreSQL.
+The answer endpoint does not use graph traversal, hybrid retrieval, or LangGraph.
 
 The user verified the local API, dark interface, multi-turn follow-ups, and
 expanded sample-data investigations. These demonstrations do not establish
@@ -34,14 +37,14 @@ production readiness or broad retrieval/answer quality.
 | --- | --- |
 | app/domain/ | Typed canonical models, identifier recognition, entity resolution, deterministic events/evidence, and optional validated LLM relationship extraction |
 | app/ingestion/connectors.py | Normalize supplied Jira/GitHub records; live source fetching is not implemented |
-| app/ingestion/processor.py and orchestrator.py | Build the primary entity in memory, process its artifact, and invoke persistence |
+| app/ingestion/processor.py and orchestrator.py | Build the primary entity, extract deterministic links from PR bodies to stored Jira tickets and PRs, and invoke persistence |
 | app/ingestion/persistence.py | Atomically upsert one artifact and its extracted records in PostgreSQL; optionally replay graph projection after commit |
 | app/storage/schema.py and repositories.py | Canonical artifacts, entities, events, evidence, and relationships; PostgreSQL remains authoritative |
 | app/storage/neo4j*.py and graph_projection.py | Canonical-ID projection, constraints, one-hop neighbors, and explicit full replay/recovery |
 | app/ingestion/chunking.py | Source-aware passages with original character offsets, Source/Title/Section prefixes, and section-local overlap |
 | app/models/bge_embeddings.py | Local CPU BGE-small document/query embeddings with explicit model revision and input/vector validation |
 | app/storage/qdrant.py | Collection compatibility checks and deterministic vector upserts containing canonical references and hashes |
-| app/retrieval.py | Shared semantic search and PostgreSQL hydration, ownership, offset, and hash verification |
+| app/retrieval.py | Verified semantic passages and a separate deterministic question lookup returning canonical entities and directed links |
 | app/models/gateway.py, factory.py, openai_gateway.py, gemini_gateway.py | Provider-independent structured generation with explicit OpenAI/Gemini selection and connection cleanup |
 | app/answering.py | Generate answers from verified passages and resolve source labels into application-owned citations |
 | app/conversation.py | Bounded conversation context and standalone-question resolution or clarification |
@@ -134,12 +137,14 @@ python -m streamlit run app/ui.py
 Open http://127.0.0.1:8501. API documentation is at
 http://127.0.0.1:8000/docs.
 
-The fixture loader uses existing deterministic ingestion and per-artifact
-commits. It disables semantic relationship extraction and graph projection.
-Reingestion refreshes the same fixture identities; earlier artifacts remain
-committed if a later artifact fails. Entity resolution uses already stored
-entities. A second in-memory pass resolved additional references, but both
-passes produced zero relationships. Graph replay only copies stored edges.
+The loader commits Jira tickets before PRs, one artifact at a time.
+It applies [four deterministic rules](GRAPH_PERSISTENCE.md#fixture-relationship-extraction)
+without LLM calls and retries PRs with unresolved PR URLs once after loading
+all fixtures. Outside this loader, reingest a PR if its target arrives later.
+To inspect the links, start
+the [project Neo4j service](GRAPH_PERSISTENCE.md#start-the-project-graph-service)
+and run `python -m scripts.sync_graph`. Replay copies stored links and
+remains separate from ingestion and chat.
 
 Git Bash/Conda terminal workarounds used successfully in this workspace:
 
@@ -154,21 +159,31 @@ is read from the UI process environment.
 
 ## Verification Status
 
+On 2026-12-27, standalone questions about all 11 sample entities recovered
+all 17 directed links from both endpoints. The PAY-1901 question reached
+PR #903. Its CI passage has yet to enter the answer flow. All 210 tests
+passed. Ruff passed on the seven Python files involved in this step.
+Targeted Mypy reported six existing errors in the PostgreSQL and Qdrant
+storage modules.
+
 The [2026-12-26 audit](PROGRESS.md#verification-on-2026-12-26) verified all
 49 indexed passages against PostgreSQL. FastAPI used live retrieval and a
 mocked LLM. Earlier live provider and browser demonstrations remain recorded
 in the progress log. Dedicated regression tests for the full retrieval and
 chat path are still missing.
 
-All 161 unit and mocked storage tests passed. Ruff reported 17 issues.
-Mypy reported 205 errors in 28 files with `--explicit-package-bases`.
-The audit excluded database-writing integration tests.
+On 2026-12-26, after [deterministic relationship extraction](PROGRESS.md#deterministic-pr-references)
+was extended, all 208 tests passed, including live PostgreSQL and Neo4j cases.
+Two fixture loads and replays produced the same 17 links. Repository-wide
+Ruff reported 13 issues. Targeted Mypy with `--explicit-package-bases`
+reported 19 errors in existing test helpers and persistence code.
 
 ## Remaining Work and Limits
 
 1. Verify the [PAY-1901 investigation](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario).
-   Store and project the link to PR #903, combine graph and vector passages,
-   remove duplicates and verify the source text against PostgreSQL. Confirm
+   Recover source passages for the verified incoming PR references,
+   combine graph and vector passages, remove duplicates and verify the
+   source text against PostgreSQL. Confirm
    the citation through FastAPI and Streamlit. Test missing links and retain
    PAY-1842 and PR #829 as the regression case.
 2. Once verified locally, package the API, Streamlit, scripts, fixtures, and

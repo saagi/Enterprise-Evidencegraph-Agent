@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from neo4j import ManagedTransaction
@@ -166,12 +167,52 @@ class Neo4jGraphRepository:
 
     @staticmethod
     def _get_neighbors(transaction: ManagedTransaction, entity_id: str) -> list[Entity]:
-        # Only canonical edge types participate; helper identity nodes are isolated.
-        edge_types = "|".join(_RELATIONSHIP_TYPES.values())
+        # A fresh projection may contain only REFERENCES. Filter by name so
+        # Neo4j does not warn about allowed types that have never been stored.
         records = transaction.run(
-            f"MATCH (entity:Entity {{id: $entity_id}})-[:{edge_types}]-(neighbor:Entity) "
-            "WHERE neighbor.id <> $entity_id "
+            "MATCH (entity:Entity {id: $entity_id})-[edge]-(neighbor:Entity) "
+            "WHERE neighbor.id <> $entity_id AND type(edge) IN $edge_types "
             "RETURN DISTINCT neighbor AS entity ORDER BY entity.id",
             entity_id=entity_id,
+            edge_types=list(_RELATIONSHIP_TYPES.values()),
         )
         return [_entity_from_properties(dict(record["entity"])) for record in records]
+
+    def get_relationships(self, entity_ids: Sequence[str]) -> list[Relationship]:
+        """Read each incident edge once, preserving its original direction and evidence."""
+        if not entity_ids:
+            return []
+        with self._database.session() as session:
+            return session.execute_read(self._get_relationships, list(entity_ids))
+
+    @staticmethod
+    def _get_relationships(
+        transaction: ManagedTransaction, entity_ids: list[str]
+    ) -> list[Relationship]:
+        records = transaction.run(
+            "MATCH (entity:Entity)-[edge]-(neighbor:Entity) "
+            "WHERE entity.id IN $entity_ids AND neighbor.id <> entity.id "
+            "AND type(edge) IN $edge_types "
+            "WITH DISTINCT edge "
+            "RETURN startNode(edge).id AS source_id, endNode(edge).id AS target_id, "
+            "type(edge) AS edge_type, edge ORDER BY edge.id",
+            entity_ids=entity_ids,
+            edge_types=list(_RELATIONSHIP_TYPES.values()),
+        )
+        links = []
+        for record in records:
+            edge = record["edge"]
+            links.append(
+                Relationship(
+                    id=edge["id"],
+                    source_entity_id=record["source_id"],
+                    relationship_type=RelationshipType(record["edge_type"].lower()),
+                    target_entity_id=record["target_id"],
+                    confidence=edge["confidence"],
+                    provenance=json.loads(edge["provenance_json"]),
+                    observed_at=edge["observed_at"].to_native(),
+                    created_at=edge["created_at"].to_native(),
+                    metadata=json.loads(edge["metadata_json"]),
+                )
+            )
+        return links

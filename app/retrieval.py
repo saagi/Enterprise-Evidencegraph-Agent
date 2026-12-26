@@ -1,16 +1,64 @@
-"""Retrieve semantic matches and verify passages against canonical records."""
+"""Resolve graph links and verify semantic passages against canonical records."""
 
 import hashlib
 import re
 from typing import Any
 
-from app.domain.models import Source
+from app.domain.entity_registry import identify_question_entity_ids
+from app.domain.interfaces import EntityRepository, GraphRepository
+from app.domain.models import DomainModel, Entity, Relationship, Source
 from app.models.bge_embeddings import BGEEmbeddingGateway
 from app.storage.qdrant import QdrantVectorStore
 from app.storage.repositories import (
     PostgresArtifactRepository,
     PostgresEvidenceRepository,
+    PostgresRelationshipRepository,
 )
+
+
+class QuestionGraph(DomainModel):
+    """Entities named in a question, additional neighbors and verified directed links."""
+
+    seeds: list[Entity]
+    neighbors: list[Entity]
+    relationships: list[Relationship]
+
+
+def retrieve_question_graph(
+    question: str,
+    *,
+    entities: EntityRepository,
+    graph: GraphRepository,
+    relationships: PostgresRelationshipRepository,
+) -> QuestionGraph:
+    """Resolve a standalone question and verify one hop against PostgreSQL."""
+    seeds = {}
+    for entity_id in identify_question_entity_ids(question):
+        entity = entities.get(entity_id)
+        if entity is not None:
+            seeds[entity_id] = entity
+
+    neighbors: dict[str, Entity] = {}
+    links = []
+    for projected in graph.get_relationships(list(seeds)):
+        # Neo4j replay is upsert-only. A deleted or changed link can still be visible.
+        canonical = relationships.get(projected.id)
+        if canonical is None or canonical != projected:
+            continue
+        source, target = canonical.source_entity_id, canonical.target_entity_id
+        other_id = target if source in seeds else source
+        if other_id not in seeds and other_id not in neighbors:
+            neighbor = entities.get(other_id)
+            if neighbor is None:
+                continue
+            neighbors[other_id] = neighbor
+        links.append(canonical)
+
+    return QuestionGraph(
+        seeds=list(seeds.values()),
+        neighbors=[neighbors[key] for key in sorted(neighbors)],
+        relationships=links,
+    )
 
 
 class SemanticSearchError(RuntimeError):

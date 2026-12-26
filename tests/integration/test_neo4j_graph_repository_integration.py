@@ -123,6 +123,15 @@ def test_neighbors_are_bidirectional_distinct_sorted_and_one_hop(graph):
     }))
     assert repository.get_neighbors(nodes[0].id) == [nodes[1], nodes[2]]
     assert repository.get_neighbors("missing") == []
+    # Looking up both ends of an edge must preserve direction and parallel links once.
+    links = repository.get_relationships([nodes[0].id, nodes[2].id])
+    assert [link.id for link in links] == [
+        edge.id, f"{edge.id}:duplicate-neighbor", f"{edge.id}:incoming",
+    ]
+    assert links[0] == edge
+    assert links[1].relationship_type == RelationshipType.MENTIONS
+    assert links[2].source_entity_id == nodes[2].id
+    assert links[2].target_entity_id == nodes[0].id
 
 
 def test_concurrent_replays_create_one_edge(graph):

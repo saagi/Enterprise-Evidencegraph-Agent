@@ -12,6 +12,7 @@ from dotenv import dotenv_values
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
+from app import retrieval
 from app.domain.entity_registry import create_default_entity_registry
 from app.domain.models import (
     CanonicalArtifact,
@@ -290,6 +291,60 @@ def test_jira_pr_url_ingestion_persists_and_projects_relationship(postgres, proj
             select(func.count()).select_from(RelationshipRow)
             .where(RelationshipRow.source_entity_id == source.id)
         ) == 1
+
+
+def test_question_traverses_only_current_canonical_links(postgres, projection, records):
+    """A stale projection must never supply a claim for a question about a ticket or PR."""
+    artifact, entities, fix = records
+    ticket, pr = entities
+    repo = pr.metadata["repository"]
+    reference = fix.model_copy(update={
+        "id": f"{fix.id}:reference",
+        "source_entity_id": pr.id,
+        "target_entity_id": ticket.id,
+        "relationship_type": RelationshipType.REFERENCES,
+        "provenance": {"artifact_id": f"artifact:{pr.id}", "evidence_text": ticket.source_id},
+    })
+    PostgresPersistenceService(postgres, projection.replay).persist(
+        artifact,
+        ProcessingResult(
+            artifact_id=artifact.id, entities=entities, relationships=[reference, fix]
+        ),
+    )
+    relationships = PostgresRelationshipRepository(postgres)
+
+    def lookup(question: str) -> retrieval.QuestionGraph:
+        return retrieval.retrieve_question_graph(
+            question,
+            entities=PostgresEntityRepository(postgres),
+            graph=projection.graph,
+            relationships=relationships,
+        )
+
+    result = lookup(f"Can we close {ticket.source_id.lower()}? What about PR #829?")
+    assert result.seeds == [ticket]
+    assert result.neighbors == [pr]
+    assert result.relationships == [fix, reference]
+
+    result = lookup(f"Explain https://github.com/{repo}/pull/829")
+    assert result.seeds == [pr]
+    assert result.neighbors == [ticket]
+    assert result.relationships == [fix, reference]
+
+    result = lookup(f"Compare {repo} PR #829 with {ticket.source_id} and {repo}#829")
+    assert result.seeds == [pr, ticket]
+    assert result.neighbors == []
+    assert result.relationships == [fix, reference]
+    assert lookup(f"PR #829 or {repo}#830?").seeds == []
+
+    # Change one canonical claim and remove the other without replaying Neo4j.
+    relationships.save(fix.model_copy(update={"provenance": {"evidence_text": "revised"}}))
+    with postgres.session() as session:
+        session.execute(delete(RelationshipRow).where(RelationshipRow.id == reference.id))
+    result = lookup(ticket.source_id)
+    assert result.seeds == [ticket]
+    assert result.neighbors == []
+    assert result.relationships == []
 
 
 def test_concurrent_replay_waits_and_projects_latest_committed_snapshot(

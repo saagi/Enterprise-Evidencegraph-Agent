@@ -135,9 +135,9 @@ checks cover canonical data, graph relationships, and vector storage.
 
 ### Before application packaging
 
-- Verify a fixture relationship in PostgreSQL and its projection in Neo4j.
-  The [current fixture loader](GRAPH_PERSISTENCE.md#current-application-boundary)
-  leaves relationship extraction disabled.
+- Verified locally on 2026-12-26. The [fixture loader](GRAPH_PERSISTENCE.md#fixture-relationship-extraction)
+  stores 17 deterministic links across four types in PostgreSQL. After replay,
+  Neo4j traversal from PAY-1901 finds PRs #901, #902 and #903.
 - Compare the same question at the same retrieval limit with and without
   graph traversal. Confirm that traversal adds a linked source passage
   absent from the vector results and that the verified passage reaches the LLM.
@@ -187,6 +187,7 @@ claimed as part of the first deployment.
 
 | Date | Change |
 | --- | --- |
+| 2026-12-26 | Verified fixture references through Neo4j replay. The model input, answer citation and Streamlit checks remain pending. |
 | 2026-12-26 | Required a cited answer using linked evidence before packaging so the first release demonstrates Neo4j retrieval alongside semantic search. |
 | 2026-12-20 | Recorded the verified API/Streamlit fixture baseline, both LLM providers, separate graph boundary, and pending application/model packaging requirements |
 | 2026-11-29 | Recorded the initial deployment proposal and previously agreed model-packaging direction |

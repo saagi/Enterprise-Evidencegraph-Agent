@@ -3,9 +3,22 @@
 The newest entry is the current resume point. Earlier entries preserve the
 implementation status and verification results observed on their dates.
 
+## 2026-12-27: Standalone question lookup verified
+
+[Question lookup](GRAPH_PERSISTENCE.md#question-lookup) resolved all four
+sample Jira tickets and seven PR URLs. Traversing from both endpoints
+recovered all 17 directed relationships with their original provenance.
+The PAY-1901 closure question returned PRs #901, #902 and #903.
+Unscoped PR numbers and unknown IDs returned no graph matches.
+
+The [live regression case](../tests/integration/test_graph_projection_integration.py)
+also verified that stale or deleted canonical links are excluded. All 210
+tests passed. The answer endpoint still uses semantic retrieval. See the
+[next milestone](#next-milestone).
+
 ## 2026-12-26: Graph-grounded answers required before deployment
 
-**Status: Vector-only baseline verified. Graph integration pending.**
+**Status: Fixture links verified in PostgreSQL and Neo4j. Chat still uses semantic search.**
 
 Neo4j relationship persistence, graph synchronization, and one-hop traversal
 are implemented independently. The current answer pipeline relies exclusively
@@ -13,6 +26,34 @@ on semantic retrieval and PostgreSQL-verified passages.
 
 Graph-grounded answer generation is now a prerequisite for the initial
 deployment.
+
+### Deterministic PR references
+
+The [fixture loader](../scripts/ingest_fixtures.py) processed 11 artifacts,
+37 events, 27 evidence records and 17 distinct relationships on each of
+two runs. After each replay, PostgreSQL and Neo4j agreed on all 17 IDs,
+types, directions and provenance. The character offsets matched the original
+PR body text. One-hop results matched all 11 fixture entities.
+
+The [deterministic rules](GRAPH_PERSISTENCE.md#fixture-relationship-extraction)
+preserve seven PR-to-Jira references and add seven PR-to-PR URL mentions.
+PAY-1842 and ORD-2204 have `IMPLEMENTED_BY` links to merged PRs #829 and #905.
+REP-3102 has a `DISCUSSED_IN` link to rejected PR #906. No fixture edits
+or LLM calls were needed.
+
+| Jira ticket | Incoming PR references verified through Neo4j |
+| --- | --- |
+| PAY-1842 | #829 |
+| PAY-1901 | #901, #902, #903 |
+| ORD-2204 | #904, #905 |
+| REP-3102 | #906 |
+
+The [PAY-1901 scenario](../tests/unit/ingestion/test_orchestrator.py) covers
+late ticket arrival, repeated URLs, self-links and cross-repository targets.
+The [PostgreSQL scenarios](../tests/integration/test_ingestion_pipeline.py)
+cover exact key boundaries, merged fixes, a rejected workaround, source
+offsets and mutually linked PRs on a fresh and repeated load. The full
+suite passed 208 tests, including live graph integration.
 
 ### PAY-1901 retrieval baseline
 
@@ -35,6 +76,8 @@ the corpus, so capture the baseline again when comparing both paths.
 
 ### Verification on 2026-12-26
 
+These baseline checks preceded deterministic relationship extraction.
+
 - Two in-memory fixture passes each produced 11 artifacts, 37 events,
   27 evidence records and zero relationships. The second pass resolved
   additional references to existing entities.
@@ -53,9 +96,10 @@ the corpus, so capture the baseline again when comparing both paths.
 ### Next milestone
 
 - [x] Establish a vector-only baseline that misses linked PR evidence.
-- [ ] Populate and verify relationships for representative Jira/GitHub fixtures.
-- [ ] Resolve investigation questions to canonical entities.
-- [ ] Retrieve connected entities, relationships, and supporting evidence.
+- [x] Populate and verify relationships for representative Jira/GitHub fixtures.
+- [x] Resolve explicit Jira keys and repository-scoped PRs in standalone questions.
+- [x] Retrieve one-hop neighbors and verify directed relationships against PostgreSQL.
+- [ ] Recover the supporting source passages from the linked records.
 - [ ] Combine graph and vector retrieval results and remove duplicates.
 - [ ] Verify supporting evidence against authoritative PostgreSQL records.
 - [ ] Supply verified graph-derived evidence to the LLM.
@@ -72,9 +116,9 @@ the corpus, so capture the baseline again when comparing both paths.
 
 ### Resume here
 
-Verify the [project Neo4j service](GRAPH_PERSISTENCE.md#start-the-project-graph-service),
-then agree how to create the source-backed PAY-1901 and PR #903 relationship
-in PostgreSQL. Verify its projection and the cited answer before packaging.
+Use the [question lookup](GRAPH_PERSISTENCE.md#question-lookup) to recover
+PR #903's CI timeout passage from PostgreSQL. Verify that the passage reaches
+the model once within the five-result limit and appears in a cited answer.
 
 ## 2026-12-20: Multi-turn chat, expanded fixtures, and documentation audit
 

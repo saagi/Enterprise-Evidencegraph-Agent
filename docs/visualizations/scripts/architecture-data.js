@@ -57,9 +57,9 @@ const ARCHITECTURE = (() => {
     evidence: component("Evidence", "Text with source locations", "file",
       "An evidence record ties supporting text to the artifact it came from.",
       "app/domain/services.py"),
-    relations: component("Relationships", "Links between entities", "network",
-      "Validated relationships connect canonical endpoints. The sample loader disables optional AI relationship extraction.",
-      "app/domain/services.py", "", "optional"),
+    relations: component("Relationships", "Jira and PR links", "network",
+      "The 17 sample links include seven Jira references, seven PR URL mentions, two merged fixes and one discussion. Each retains the matching PR body text and offsets.",
+      "app/ingestion/processor.py"),
     store: component("Knowledge store", "Originals and search indexes", "database",
       "PostgreSQL owns the records. Search references and graph projections are derived from them.",
       "app/storage/", "storage"),
@@ -82,7 +82,7 @@ const ARCHITECTURE = (() => {
       "Replay runs after a successful database commit or as a separate command. It does not infer new relationships.",
       "app/storage/graph_projection.py", "", "optional"),
     graph: component("Neo4j", "One-hop graph lookup", "network",
-      "The graph projection supports neighbor queries. The current answer endpoint does not query it.",
+      "Standalone questions can resolve Jira keys and scoped PRs, then follow one hop. PostgreSQL confirms each directed link. Chat still uses semantic search.",
       "app/storage/neo4j_repositories.py", "", "optional"),
     app: component("Chat application", "Questions and follow-ups", "chat",
       "The browser session keeps a temporary transcript. Each investigation uses newly retrieved evidence.",
@@ -179,10 +179,10 @@ const ARCHITECTURE = (() => {
     },
     domain: {
       title: "Domain processing",
-      summary: "The processor identifies referenced entities and extracts events and supporting text.",
+      summary: "The processor links Jira tickets and PRs using explicit body text and merge status, then returns events and supporting text.",
       positions: { artifact: [0, 0], entities: [1, 0], relations: [2, 0], events: [0, 1], evidence: [1, 1] },
       edges: [["artifact", "entities", "References"], ["artifact", "events", "Activity"],
-        ["artifact", "evidence", "Source text", "", "between"], ["entities", "relations", "Entities", "optional"]]
+        ["artifact", "evidence", "Source text", "", "between"], ["entities", "relations", "Endpoints"]]
     },
     storage: {
       title: "Knowledge store",

@@ -9,32 +9,101 @@ Graph persistence, replay, and one-hop traversal are implemented components.
 The current CLI, FastAPI, and Streamlit answer flow retrieves verified passages
 through PostgreSQL and Qdrant; it does not invoke Neo4j traversal.
 
-`python -m scripts.ingest_fixtures` uses deterministic entity resolution and
-event/evidence extraction. It disables LLM relationship extraction and does not
-configure post-commit graph projection. Fixture ingestion commits each artifact
-separately; it does not create semantic relationship edges for the sample data.
+`python -m scripts.ingest_fixtures` loads Jira tickets before GitHub PRs.
+It commits each artifact with its entities, events, evidence and explicit
+deterministic relationships in PostgreSQL. The loader makes no LLM calls.
+Run graph replay separately after ingestion.
 
 `scripts.sync_graph` projects canonical entities and relationships already stored
 in PostgreSQL. Replay does not infer new relationships from textual references.
-Entity resolution requires referenced entities to exist at processing time, so
-forward references can remain unresolved on the first fixture-loading pass.
+The fixture loader retries PRs with unresolved PR URLs once after all fixtures
+are stored. This handles forward and circular references within one command.
+Outside this loader, reingest a source PR when a missing target becomes available.
+
+## Fixture relationship extraction
+
+**Implemented on 2026-12-26.** The [artifact processor](../app/ingestion/processor.py)
+uses the registry and resolver to identify stored targets. Only explicit
+matches in the PR body qualify. The current fixtures support four rules.
+
+| Neo4j type | Direction | Required evidence | Count |
+| --- | --- | --- | ---: |
+| `REFERENCES` | PR → ticket | Whole Jira key | 7 |
+| `MENTIONS` | PR → other PR | Full GitHub pull request URL with repository | 7 |
+| `IMPLEMENTED_BY` | Ticket → PR | Line starts with “Fixes” or “Resolves” followed by the key, and GitHub reports the PR merged | 2 |
+| `DISCUSSED_IN` | Ticket → PR | Line starts with “Proposed workaround for” or “Discusses” followed by the key | 1 |
+
+The two ticket-to-PR rules supplement the original reference. PR #905
+implements a rollback for ORD-2204. PR #906 discusses a rejected workaround
+for REP-3102. A link alone cannot establish deployment or ticket closure.
+Title-only mentions, key prefixes, self-links and unresolved targets are excluded.
+
+Each directed pair and type has one stable ID,
+`relationship:<source ID>:<lowercase type>:<target ID>`. Provenance records
+the PR artifact ID even on reverse links, the rule, path `/content/body`,
+and the first matching text with start and exclusive end character offsets.
+Confidence 1.0 applies to the rule match. Repeat ingestion preserves identity
+but does not retract stale links when a body changes. An explicitly configured
+LLM extractor retains its existing behavior.
+
+**Future option.** Revisit hybrid extraction if explicit references miss
+useful relationships. Keep deterministic links and evaluate the existing
+LLM extractor for additional semantic links. Assess accuracy, cost and
+conflict handling before enabling it.
+
+## Question lookup
+
+**Implemented and verified on 2026-12-27.** The [question lookup](../app/retrieval.py)
+resolves explicit Jira keys and repository-scoped GitHub PRs in a standalone
+question against PostgreSQL. It accepts GitHub PR
+URLs, `owner/repo#829` and `owner/repo PR #829`. Preserve repository spelling.
+Ignore unknown IDs and unscoped PR numbers. Deduplicate question entities
+in first-mention order.
+
+Follow one Neo4j hop in either direction from the resolved entities.
+Keep separate relationships between the same endpoints and return each
+relationship once, even when both endpoints appear in the question.
+Preserve stored direction, type and provenance. Check projected links and
+their endpoints against PostgreSQL so outdated graph data cannot introduce
+unsupported links. A known entity can have no links. This lookup does not
+require embeddings or an LLM.
+
+With the existing PostgreSQL and Neo4j database managers, call the lookup
+after replay. The caller owns the connections.
+
+```python
+from app.retrieval import retrieve_question_graph
+from app.storage.neo4j_repositories import Neo4jGraphRepository
+from app.storage.repositories import PostgresEntityRepository, PostgresRelationshipRepository
+
+result = retrieve_question_graph(
+    "Can we close the duplicate payment incident PAY-1901?",
+    entities=PostgresEntityRepository(postgres_database),
+    graph=Neo4jGraphRepository(neo4j_database),
+    relationships=PostgresRelationshipRepository(postgres_database),
+)
+for link in result.relationships:
+    print(link.source_entity_id, link.relationship_type.value, link.target_entity_id)
+```
+
+`result.seeds` contains the named ticket. `result.neighbors` contains the
+three PRs, sorted by canonical ID. Each incoming `REFERENCES` link retains
+its original PR body offsets. A changed or deleted PostgreSQL relationship
+is excluded even if its old projection remains in Neo4j.
 
 ## Required before application packaging
 
-**Pending.** The final comment on [PAY-1901](../tests/fixtures/jira/PAY-1901.json)
-links directly to [PR #903](../tests/fixtures/github/PR-903.json). The PR
-reports a timeout while waiting for webhook acknowledgement. Store a relationship
-between `jira:PAY-1901` and `github:acme/payments-api:pr:903` in PostgreSQL,
-then verify its projection in Neo4j. The method for creating the fixture
-relationship remains open.
+**Verified locally.** [PR #903](../tests/fixtures/github/PR-903.json) names
+[PAY-1901](../tests/fixtures/jira/PAY-1901.json) in its body. PostgreSQL and
+Neo4j contain the same directed reference from `github:acme/payments-api:pr:903`
+to `jira:PAY-1901`. One-hop traversal from the ticket finds PRs #901–903.
 
 Keep PAY-1842 and [PR #829](../tests/fixtures/github/PR-829.json) as the
 regression case. The PR explicitly identifies the ticket. The ticket's bare
 PR number lacks repository context, as described under [PR resolution](#pr-resolution).
 
-`get_neighbors()` returns entities without the relationship type, direction,
-or provenance. The answer flow must retain those details when following a
-link and recover the supporting source passages from PostgreSQL. Verify that
+**Pending.** Recover supporting source passages from PostgreSQL using the
+verified links and combine them with semantic matches. Verify that
 the [answer generator](design/ANSWER_GENERATION.md#graph-grounded-answers)
 receives and cites evidence that vector search missed.
 
@@ -66,15 +135,31 @@ From the repository root, use the activated project Python environment.
 
 ```bash
 python -m scripts.init_relationship_storage
+python -m scripts.ingest_fixtures
 python -m scripts.sync_graph
 ```
 
 The first command creates only the additive `relationships` table if absent;
 existing tables are not altered. This is a development bootstrap, not a general
-schema migration framework. The second initializes graph constraints and replays
-all canonical entities followed by relationships. With zero PostgreSQL
-relationships, a successful replay can project entities without adding
-any links. Verify the expected relationship in both stores.
+schema migration framework. The loader reports 17 distinct relationships for
+the current fixtures, counting each ID once per run, including on repeat runs.
+The final command initializes graph constraints and replays all canonical
+entities followed by relationships. Verify the incoming references in Neo4j
+with this query. Expect three rows, one per linked PR.
+
+```cypher
+MATCH (pr:Entity)-[r:REFERENCES]->(:Entity {id: 'jira:PAY-1901'})
+RETURN pr.id, r.id, r.provenance_json ORDER BY pr.id
+```
+
+Inspect all four relationship types and their directions with this query.
+An isolated fixture graph returns 17 rows. Other ingested data may add rows.
+
+```cypher
+MATCH (source:Entity)-[r]->(target:Entity)
+RETURN source.id AS fromId, type(r) AS relationship, target.id AS toId
+ORDER BY relationship, fromId, toId
+```
 
 Scripts read `DATABASE_URL`, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, and
 `NEO4J_DATABASE` from the environment, falling back to the local `.env`.
@@ -144,6 +229,8 @@ do not participate in this full-replay lock.
   ID across types. They are operational projection records, not domain entities.
 - `get_neighbors()` returns distinct, ID-sorted, one-hop neighbors in either
   direction; it excludes the queried entity itself and isolated helper nodes.
+- `get_relationships()` returns incident directed links ordered by relationship
+  ID across all supplied entities. It excludes self-links and unknown edge types.
 
 ## PR resolution
 
@@ -180,6 +267,20 @@ cases; with credentials configured, connection or authentication failures fail.
 
 ## Change history
 
+- 2026-12-27 — Verified standalone question lookup and directed traversal
+  from both endpoints of all 17 fixture links. Added coverage for stale projections.
+- 2026-12-26 — Agreed to resolve standalone questions and check directed
+  one-hop links against PostgreSQL while preserving the entity-only lookup.
+
+- 2026-12-26 — Added explicit PR URLs, merged fixes and discussion cues.
+  Verified all 17 links across two loads and replays. A fresh pair of
+  mutually linked PRs also resolved in a single fixture load.
+
+- 2026-12-26 — Implemented deterministic extraction and verified all seven
+  directed references across two fixture loads and graph replays. One-hop
+  queries now filter by allowed edge names without warnings for unused types.
+- 2026-12-26 — Chose deterministic PR-to-Jira references for repeatable
+  fixture ingestion. Deferred hybrid extraction for future evaluation.
 - 2026-12-26 — Documented how to identify the Compose service and its
   volumes. Selected PAY-1901 and PR #903 for the graph demonstration
   because vector search missed the CI blocker at the UI limit.

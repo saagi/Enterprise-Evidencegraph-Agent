@@ -1,5 +1,6 @@
 import pytest
 
+from app.domain import entity_registry
 from app.domain.entity_registry import create_default_entity_registry, normalize_github_pr
 from app.domain.models import EntityType, Source
 
@@ -154,3 +155,14 @@ def test_explicit_pr_url_uses_its_own_repository(source: Source) -> None:
 
 def test_pr_normalization_without_context_retains_temporary_id_compatibility() -> None:
     assert normalize_github_pr("PR #829") == "github:pr:829"
+
+
+def test_question_keeps_repository_scope_and_first_mention_order() -> None:
+    """A ticket-like repository name and a bare PR number must not seed extra searches."""
+    question = (
+        "Compare https://github.com/acme/PAY-999/pull/829 with pay-1842, "
+        "acme/worker#829 and acme/PAY-999 PR #829. Is PAY-1842 fixed by PR #777?"
+    )
+    assert entity_registry.identify_question_entity_ids(question) == [
+        "github:acme/PAY-999:pr:829", "jira:PAY-1842", "github:acme/worker:pr:829",
+    ]

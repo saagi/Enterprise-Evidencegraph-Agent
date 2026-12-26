@@ -149,10 +149,11 @@ Explore 14 interactive architecture diagrams covering system design, component-l
 
 - ✅ Jira and GitHub sample-data ingestion
 - ✅ Structured entity, event and evidence extraction
+- ✅ 17 deterministic relationships across the sample Jira tickets and PRs
 - ✅ PostgreSQL persistence and semantic retrieval
 - ✅ Evidence-grounded answers with citations
 - ✅ Multi-turn conversational interface
-- ✅ Neo4j graph projection and one-hop traversal, separate from chat
+- ✅ [Standalone question lookup](docs/GRAPH_PERSISTENCE.md#question-lookup) with verified one-hop Neo4j links, separate from chat
 - ✅ Interactive architecture explorer
 
 **Required before deployment**
@@ -240,6 +241,17 @@ python -m scripts.check_embedding_compatibility --live
 python -m scripts.ingest_fixtures
 python -m scripts.semantic_search --index-all
 ```
+
+The loader creates 17 links from the existing samples without LLM calls.
+Expect seven `REFERENCES`, seven `MENTIONS`, two `IMPLEMENTED_BY` and one
+`DISCUSSED_IN`. For example, PR #906 discusses a rejected workaround for
+REP-3102. Only merged PRs with an explicit fix or resolution qualify for
+`IMPLEMENTED_BY`. See the [extraction rules](docs/GRAPH_PERSISTENCE.md#fixture-relationship-extraction).
+
+To explore these links separately from chat, set `NEO4J_PASSWORD`,
+run `docker compose up -d neo4j`, wait for a healthy service, then run
+`python -m scripts.sync_graph`. The [graph verification query](docs/GRAPH_PERSISTENCE.md#initialize-and-replay)
+finds PRs #901, #902 and #903 from PAY-1901.
 
 ### Launch the application
 

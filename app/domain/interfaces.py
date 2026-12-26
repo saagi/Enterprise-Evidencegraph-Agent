@@ -68,6 +68,10 @@ class GraphRepository(Protocol):
     ) -> list[Entity]:
         ...
 
+    def get_relationships(self, entity_ids: Sequence[str]) -> list[Relationship]:
+        """Return directed one-hop relationships touching any supplied entity."""
+        ...
+
 
 class EmbeddingGateway(Protocol):
     """Provider-independent contract for document and query embeddings."""

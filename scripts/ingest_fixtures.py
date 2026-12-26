@@ -2,13 +2,14 @@
 
 import json
 import os
+from collections import Counter
 from pathlib import Path
 
 from dotenv import dotenv_values
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.domain.entity_registry import create_default_entity_registry
+from app.domain.entity_registry import GITHUB_PR_URL_PATTERN, create_default_entity_registry
 from app.domain.models import Source
 from app.domain.services import EntityResolver, EventExtractor, EvidenceExtractor
 from app.ingestion.connectors import (
@@ -69,6 +70,8 @@ def main() -> int:
     counts = {"jira": 0, "github": 0}
     event_count = 0
     evidence_count = 0
+    relationship_types: dict[str, str] = {}
+    pending: list[tuple[IngestionOrchestrator, SourceRecord]] = []
 
     try:
         root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
@@ -94,7 +97,6 @@ def main() -> int:
             entity_resolver=EntityResolver(entities),
             event_extractor=EventExtractor(),
             evidence_extractor=EvidenceExtractor(),
-            relationship_extractor=None,
         )
         persistence = PostgresPersistenceService(database)
 
@@ -111,12 +113,30 @@ def main() -> int:
             counts[record.source.value] += 1
             event_count += len(result.events)
             evidence_count += len(result.evidence)
+            relationship_types.update(
+                (r.id, r.relationship_type.value) for r in result.relationships
+            )
+            if record.source == Source.GITHUB and any(
+                resolution.entity_id is None and GITHUB_PR_URL_PATTERN.fullmatch(resolution.mention)
+                for resolution in result.entity_resolutions
+            ):
+                pending.append((orchestrator, record))
+
+        # A pair of PRs can reference each other, so sorting alone cannot resolve them.
+        stage = "forward PR references"
+        for orchestrator, record in pending:
+            result = orchestrator.ingest(record)
+            relationship_types.update(
+                (r.id, r.relationship_type.value) for r in result.relationships
+            )
 
         print(json.dumps({
             "processed_artifacts": processed,
             "by_source": counts,
             "events": event_count,
             "evidence": evidence_count,
+            "relationships": len(relationship_types),
+            "relationships_by_type": Counter(relationship_types.values()),
         }, indent=2))
         return 0
     except (SQLAlchemyError, OSError, ValueError, KeyError, TypeError):

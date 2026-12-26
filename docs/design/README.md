@@ -9,11 +9,12 @@ remains authoritative for actual behavior.
 | Area | Record | Status |
 | --- | --- | --- |
 | Embeddings and vector indexing | [Embedding layer](EMBEDDING_LAYER.md) | BGE chunking, Qdrant indexing, and PostgreSQL-verified semantic retrieval implemented; fixture checks passed. Cache/workflow recovery and Docker packaging remain pending. |
-| Graph persistence and recovery | [Graph persistence](../GRAPH_PERSISTENCE.md) | Implemented; operational behavior and limitations documented |
+| Graph persistence and recovery | [Graph persistence](../GRAPH_PERSISTENCE.md) | Four deterministic rules, PostgreSQL persistence, Neo4j replay and one-hop traversal verified on all 17 fixture links. |
 | Answers, API, interface, and conversation | [Answer generation](ANSWER_GENERATION.md) | OpenAI/Gemini gateways, FastAPI, dark Streamlit chat, bounded conversation context, and source references implemented; local fixture flow verified. Broader groundedness evaluation remains pending. |
 
 The current answer endpoint uses semantic retrieval and PostgreSQL verification.
-Neo4j projection and one-hop traversal work separately. Before Docker packaging,
+[Standalone question lookup](../GRAPH_PERSISTENCE.md#question-lookup) verifies
+one-hop Neo4j links separately. Before Docker packaging,
 the agent must use linked evidence in a cited answer. See the
 [answer design](ANSWER_GENERATION.md#graph-grounded-answers) and
 [deployment checks](../DEPLOYMENT_PLAN.md#before-application-packaging).

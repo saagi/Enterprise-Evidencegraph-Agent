@@ -1,16 +1,17 @@
 """Unit tests for the atomic ingestion orchestrator."""
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
-import json
 
 import pytest
 
-from app.domain.models import Entity, EntityType, Source
+from app.domain.entity_registry import create_default_entity_registry
+from app.domain.models import Entity, EntityType, RelationshipType, Source
+from app.domain.services import EntityResolver, EventExtractor, EvidenceExtractor
 from app.ingestion.connectors import GitHubPRConnector, JiraConnector, SourceRecord
 from app.ingestion.orchestrator import IngestionOrchestrator
-from app.ingestion.processor import ProcessingResult
-
+from app.ingestion.processor import ArtifactProcessor, ProcessingResult
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
@@ -219,3 +220,70 @@ def test_persistence_failure_does_not_write_entity() -> None:
 def test_unsupported_source_rejected(source: Source) -> None:
     with pytest.raises(ValueError, match="Unsupported source"):
         IngestionOrchestrator._get_entity_type(source)
+
+
+def test_pay_1901_links_each_pr_once_after_ticket_arrives() -> None:
+    repository = FakeEntityRepository()
+    persistence = FakePersistence(repository)
+    processor = ArtifactProcessor(
+        entity_registry=create_default_entity_registry(),
+        entity_resolver=EntityResolver(repository),
+        event_extractor=EventExtractor(),
+        evidence_extractor=EvidenceExtractor(),
+    )
+    jira = IngestionOrchestrator(JiraConnector(), repository, processor, persistence)
+    github = IngestionOrchestrator(GitHubPRConnector(), repository, processor, persistence)
+    records = [
+        SourceRecord(
+            source=Source.GITHUB,
+            source_id=source_id,
+            payload=load_fixture("github", f"PR-{number}.json"),
+            metadata={},
+        )
+        for number, source_id in (
+            (901, "acme/payments-api:pr:901"),
+            (902, "acme/payment-worker:pr:902"),
+            (903, "acme/payments-api:pr:903"),
+        )
+    ]
+
+    # A PR can arrive before its ticket has been ingested.
+    assert github.ingest(records[-1]).relationships == []
+    ticket = SourceRecord(
+        source=Source.JIRA,
+        source_id="PAY-1901",
+        payload=load_fixture("jira", "PAY-1901.json"),
+        metadata={},
+    )
+    jira.ingest(ticket)
+
+    api, worker, regression = (f"github:{record.source_id}" for record in records)
+    records[-1].payload["body"] += (
+        "\nSee https://github.com/acme/payments-api/pull/901 again, "
+        "https://github.com/acme/payments-api/pull/903 (this PR) and "
+        "https://github.com/acme/unknown/pull/902."
+    )
+    for record in records:
+        github.ingest(record)
+
+    expected_mentions = {api: {worker, regression}, worker: {api}, regression: {api, worker}}
+    for record in records:
+        result = github.ingest(record)
+        source = f"github:{record.source_id}"
+        expected = {(RelationshipType.MENTIONS, target) for target in expected_mentions[source]}
+        expected.add((RelationshipType.REFERENCES, "jira:PAY-1901"))
+        assert len(result.relationships) == len(expected)
+        assert {(r.relationship_type, r.target_entity_id) for r in result.relationships} == expected
+        for link in result.relationships:
+            assert link.source_entity_id == source
+            origin = link.provenance
+            assert origin["artifact_id"] == result.artifact_id
+            excerpt = record.payload["body"][origin["start_offset"] : origin["end_offset"]]
+            assert excerpt == origin["evidence_text"]
+            if link.relationship_type == RelationshipType.MENTIONS:
+                assert excerpt.startswith("https://github.com/")
+            else:
+                assert excerpt == "PAY-1901"
+
+        repeated = github.ingest(record)
+        assert {r.id for r in repeated.relationships} == {r.id for r in result.relationships}
