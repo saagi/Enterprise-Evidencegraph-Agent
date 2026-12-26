@@ -3,6 +3,79 @@
 The newest entry is the current resume point. Earlier entries preserve the
 implementation status and verification results observed on their dates.
 
+## 2026-12-26: Graph-grounded answers required before deployment
+
+**Status: Vector-only baseline verified. Graph integration pending.**
+
+Neo4j relationship persistence, graph synchronization, and one-hop traversal
+are implemented independently. The current answer pipeline relies exclusively
+on semantic retrieval and PostgreSQL-verified passages.
+
+Graph-grounded answer generation is now a prerequisite for the initial
+deployment.
+
+### PAY-1901 retrieval baseline
+
+On 2026-12-26, the README question “Can we close the duplicate payment
+incident PAY-1901?” returned five passages at the Streamlit limit. They
+contained three distinct texts from PR #901 and PAY-1901. Jira mentioned
+the open regression tests, but the results omitted PR #903's explanation
+of the CI timeout. The two copies of that passage ranked 13th and 15th
+when the search covered all 49 points.
+
+To repeat the vector-only check against the indexed fixtures, run
+
+```bash
+python -m scripts.semantic_search --query "Can we close the duplicate payment incident PAY-1901?" --limit 5
+```
+
+Use `--limit 49` to inspect the full ranking for this fixture set. Keep
+the comparison with graph retrieval at five. Rankings can change with
+the corpus, so capture the baseline again when comparing both paths.
+
+### Verification on 2026-12-26
+
+- Two in-memory fixture passes each produced 11 artifacts, 37 events,
+  27 evidence records and zero relationships. The second pass resolved
+  additional references to existing entities.
+- The local PostgreSQL database held 12 artifacts, 12 entities and zero
+  relationships. All 49 Qdrant passages passed PostgreSQL verification
+  and came from the 11 fixtures. The extra artifact contributed no matches.
+- The pinned BGE model loaded offline. FastAPI checks used live PostgreSQL
+  and Qdrant with a mocked LLM for citations, follow-ups and clarification.
+  Live Neo4j, provider generation, Streamlit and database-writing integration
+  tests were outside this run.
+- All 161 unit and mocked storage tests passed. Ruff reported 17 issues.
+  Mypy stopped on a duplicate module name by default. With
+  `--explicit-package-bases`, it checked 67 files under `app/`, `scripts/`
+  and `tests/` and reported 205 errors across 28 files.
+
+### Next milestone
+
+- [x] Establish a vector-only baseline that misses linked PR evidence.
+- [ ] Populate and verify relationships for representative Jira/GitHub fixtures.
+- [ ] Resolve investigation questions to canonical entities.
+- [ ] Retrieve connected entities, relationships, and supporting evidence.
+- [ ] Combine graph and vector retrieval results and remove duplicates.
+- [ ] Verify supporting evidence against authoritative PostgreSQL records.
+- [ ] Supply verified graph-derived evidence to the LLM.
+- [ ] Preserve source citations and relationship provenance.
+- [ ] Verify the complete investigation through FastAPI and Streamlit.
+
+### Acceptance criteria
+
+- Follow the [PAY-1901 acceptance scenario](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
+  and show that traversal adds the verified PR #903 passage at the same limit.
+- Confirm that the generated answer cites the supporting source passages.
+- Verify that missing relationships do not produce unsupported claims.
+- Retain semantic retrieval and follow-ups for PAY-1842 and PR #829.
+
+### Resume here
+
+Verify the [project Neo4j service](GRAPH_PERSISTENCE.md#start-the-project-graph-service),
+then agree how to create the source-backed PAY-1901 and PR #903 relationship
+in PostgreSQL. Verify its projection and the cited answer before packaging.
+
 ## 2026-12-20: Multi-turn chat, expanded fixtures, and documentation audit
 
 - The user verified the local multi-turn Streamlit chat and expanded sample-data

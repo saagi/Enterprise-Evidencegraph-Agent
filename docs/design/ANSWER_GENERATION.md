@@ -1,17 +1,63 @@
 # Answer Generation and Session Chat
 
-Last updated: 2026-12-20
+Last updated: 2026-12-26
 
 Status: CLI, FastAPI, and dark Streamlit multi-turn chat are implemented.
 The user verified the local answer, follow-up, and expanded-fixture flows live.
-Docker packaging, broader groundedness evaluation, and persistent sessions remain pending.
+Graph-grounded answers are the next milestone. Docker packaging, broader
+groundedness evaluation, and persistent sessions remain pending.
 
 ## Scope
 
 The implemented local flow connects verified semantic-search passages to the
 provider-independent LLM gateway, with CLI, HTTP, and temporary browser-chat
-interfaces. Graph/hybrid retrieval and LangGraph orchestration are separate
-future increments; they are not prerequisites for the initial deployment.
+interfaces. The current answer flow does not query Neo4j.
+
+## Graph-grounded answers
+
+**Agreed on 2026-12-26. Implementation pending.** Verify one linked Jira and
+GitHub investigation before Docker packaging. Vector search can miss a
+related pull request when the question uses different wording. A graph
+lookup adds work to each linked investigation, but lets the agent follow
+an explicit relationship and recover the source that supports it.
+
+1. Resolve the investigation question to a canonical entity and follow a
+   relevant Neo4j relationship. Preserve its type, direction, and provenance.
+2. Combine linked evidence with vector matches, remove duplicate passages,
+   and verify the source text against PostgreSQL. A graph connection alone
+   cannot establish what the pull request fixed.
+3. Supply the verified passages to the LLM. Keep the existing per-answer
+   citation mapping so readers can inspect the supporting text in chat.
+
+### PAY-1901 acceptance scenario
+
+> Can we close the duplicate payment incident PAY-1901?
+
+**Verified vector baseline, 2026-12-26.** The [five-result search](../PROGRESS.md#pay-1901-retrieval-baseline)
+returned three distinct texts. [PAY-1901](../../tests/fixtures/jira/PAY-1901.json)
+already says regression validation is incomplete. The missing detail is
+*why* it is blocked. [PR #903](../../tests/fixtures/github/PR-903.json)
+reports an intermittent CI timeout while waiting for webhook acknowledgement.
+The two copies of that passage ranked 13th and 15th out of 49.
+
+**Pending graph verification.** Use the same fixtures, question and limit
+of five for both runs. The answer can already recommend keeping the ticket
+open from Jira alone. To demonstrate what the graph adds, verify each step.
+
+1. Trace the Neo4j relationship from PAY-1901 to PR #903 and confirm its
+   identity, direction and source in PostgreSQL.
+2. Verify that the PR passage reaches the model once after combining the
+   results. Preserve its citation even when both paths find the same text.
+3. Confirm that `POST /ask` explains the CI timeout and cites PR #903 for
+   that detail. Expand the citation in Streamlit and compare the text with
+   the source. The worker production rollout is a separate closure condition.
+4. Test a missing link. The answer may still use verified semantic evidence,
+   but must make no unsupported claim about the link or the timeout.
+5. Repeat the PAY-1842 and PR #829 investigation with a follow-up. Check
+   that the answer distinguishes a merged fix from production deployment.
+
+See the [release checks](../DEPLOYMENT_PLAN.md#before-application-packaging).
+BM25, reranking, and LangGraph orchestration remain later work.
 
 ## Behavior
 
@@ -121,7 +167,7 @@ additional server process to run locally and package for deployment.
 - Treat history, prior answers, and source identifiers as untrusted
   conversational context, never as authoritative evidence or instructions.
 
-### Request flow
+### Current request flow
 
 1. Streamlit sends the current question and bounded conversation context.
    The API validates request sizes before making model calls.
@@ -188,6 +234,8 @@ milestones and [project context](../PROJECT_CONTEXT.md) for the current resume p
 
 | Date | Change |
 | --- | --- |
+| 2026-12-26 | Selected PAY-1901 and PR #903 to demonstrate a specific gap in the five-result search. Retained PAY-1842 and PR #829 for regression testing. |
+| 2026-12-26 | Moved graph-grounded answers ahead of packaging to verify cross-source evidence and citations in the first release. |
 | 2026-12-20 | Reconciled implemented multi-turn API/UI behavior, evidence snapshots, context limits, provider calls, and actual verification scope with source code |
 | 2026-12-19 | Replaced the character-budget proposal with a configurable 8,000-token estimate and oldest-exchange trimming; implementation pending |
 | 2026-12-19 | Recorded the verified Streamlit flow and agreed temporary multi-turn chat with bounded context engineering |

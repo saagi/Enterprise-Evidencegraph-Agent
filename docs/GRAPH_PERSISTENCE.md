@@ -19,19 +19,62 @@ in PostgreSQL. Replay does not infer new relationships from textual references.
 Entity resolution requires referenced entities to exist at processing time, so
 forward references can remain unresolved on the first fixture-loading pass.
 
-## Initialize and replay
+## Required before application packaging
 
-From the repository root, using the project's Python environment:
+**Pending.** The final comment on [PAY-1901](../tests/fixtures/jira/PAY-1901.json)
+links directly to [PR #903](../tests/fixtures/github/PR-903.json). The PR
+reports a timeout while waiting for webhook acknowledgement. Store a relationship
+between `jira:PAY-1901` and `github:acme/payments-api:pr:903` in PostgreSQL,
+then verify its projection in Neo4j. The method for creating the fixture
+relationship remains open.
+
+Keep PAY-1842 and [PR #829](../tests/fixtures/github/PR-829.json) as the
+regression case. The PR explicitly identifies the ticket. The ticket's bare
+PR number lacks repository context, as described under [PR resolution](#pr-resolution).
+
+`get_neighbors()` returns entities without the relationship type, direction,
+or provenance. The answer flow must retain those details when following a
+link and recover the supporting source passages from PostgreSQL. Verify that
+the [answer generator](design/ANSWER_GENERATION.md#graph-grounded-answers)
+receives and cites evidence that vector search missed.
+
+## Start the project graph service
+
+For graph development, set `NEO4J_PASSWORD` in the environment or local
+`.env` and run these commands from the repository root with Docker running.
 
 ```bash
-./venv/python.exe -m scripts.init_relationship_storage
-./venv/python.exe -m scripts.sync_graph
+docker compose up -d postgres neo4j
+docker compose ps
+```
+
+Wait for PostgreSQL and `evidencegraph-neo4j` to report healthy. The
+[Compose configuration](../docker-compose.yml) publishes Neo4j HTTP on
+`127.0.0.1:7474` and Bolt on `127.0.0.1:7687`. It mounts the project's
+`neo4j_data` and `neo4j_logs` volumes at `/data` and `/logs`.
+
+If Docker Desktop shows Neo4j but the service is missing from the list,
+run `docker compose ps -a` to include stopped project containers. A standalone
+container can use the same image with different volumes and port bindings.
+Renaming it leaves those settings unchanged. Check its mounts before
+removing any container or volume.
+
+## Initialize and replay
+
+Start with the [canonical schema](../README.md#start-storage) initialized.
+From the repository root, use the activated project Python environment.
+
+```bash
+python -m scripts.init_relationship_storage
+python -m scripts.sync_graph
 ```
 
 The first command creates only the additive `relationships` table if absent;
 existing tables are not altered. This is a development bootstrap, not a general
 schema migration framework. The second initializes graph constraints and replays
-all canonical entities followed by relationships.
+all canonical entities followed by relationships. With zero PostgreSQL
+relationships, a successful replay can project entities without adding
+any links. Verify the expected relationship in both stores.
 
 Scripts read `DATABASE_URL`, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, and
 `NEO4J_DATABASE` from the environment, falling back to the local `.env`.
@@ -134,3 +177,11 @@ recovery, canonical timestamps, concurrent writes/replays, one-hop traversal,
 and a Jira PR URL flowing through ingestion into both stores. Test data uses
 unique IDs and scoped cleanup. Missing Neo4j credentials skip graph integration
 cases; with credentials configured, connection or authentication failures fail.
+
+## Change history
+
+- 2026-12-26 — Documented how to identify the Compose service and its
+  volumes. Selected PAY-1901 and PR #903 for the graph demonstration
+  because vector search missed the CI blocker at the UI limit.
+- 2026-12-26 — Added the pre-deployment requirement to trace a projected
+  relationship to cited source evidence. Graph persistence is unchanged.

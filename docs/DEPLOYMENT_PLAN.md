@@ -1,10 +1,11 @@
 # Initial Deployment Plan
 
-Last updated: 2026-12-20
+Last updated: 2026-12-26
 
 Status: The local fixture-to-answer flow, FastAPI endpoint, and dark Streamlit
-multi-turn chat are implemented and user-verified. Application Docker packaging,
-image publication, and cloud deployment remain pending.
+multi-turn chat are implemented and user-verified. Graph-grounded answers
+remain pending and must pass local verification before application packaging.
+Image publication and cloud deployment remain pending.
 
 ## Objective
 
@@ -17,15 +18,16 @@ Jira/GitHub fixtures → canonical processing → PostgreSQL persistence →
 chunking → BGE embeddings → Qdrant indexing → verified PostgreSQL passages →
 provider-generated answer → FastAPI → Streamlit chat.
 
-Neo4j entity/relationship projection and replay are implemented separately.
-The current answer endpoint does not query Neo4j; graph/hybrid retrieval and
-LangGraph integration remain later V1 work.
+Neo4j projection and replay work independently. The current `/ask` endpoint
+uses semantic retrieval alone. The first release must also demonstrate a
+cited answer that uses evidence found through a Neo4j relationship.
 
 ## Decisions and Status
 
 | Decision | Status |
 | --- | --- |
 | FastAPI backend and separate Streamlit UI process | Implemented locally; container services pending |
+| Combine Neo4j and vector evidence for cited answers | Required before application packaging. Implementation and verification pending. |
 | Package the application with Docker | Agreed direction; application image pending |
 | Bundle pinned BGE model/tokenizer artifacts during image build | Agreed; packaging pending |
 | Store the application image in Amazon ECR | Agreed direction; publication pending |
@@ -48,7 +50,7 @@ has been added, and no API/UI Compose services or bundled-model image are implem
 | Streamlit process; container pending | Temporary chat state, dark interface, and expandable evidence; calls FastAPI |
 | Bundled BGE-small; image packaging pending | CPU embeddings using the pinned model revision |
 | PostgreSQL container | Authoritative canonical data with persistent storage |
-| Neo4j container | Separate graph projection with persistent storage; unused by current /ask |
+| Neo4j container | Persistent graph projection. The planned answer flow uses it to find linked evidence. |
 | Qdrant container | Derived vector index with persistent storage |
 | Configured OpenAI or Gemini API | External question resolution and answer generation through LLMGateway |
 
@@ -69,18 +71,20 @@ access are not guaranteed by the deployment plan.
    the API and multi-turn UI. The recorded expanded run processed 11 artifacts
    (four Jira tickets and seven PRs), 37 events, and 27 evidence records, with
    49 indexed passages. Repeat ingestion left row counts unchanged.
-2. Next: build the application image. Install dependencies from pyproject.toml,
+2. Complete the [graph-grounded answer milestone](PROGRESS.md#next-milestone)
+   locally. Verify the linked evidence and citations through FastAPI and
+   Streamlit using the [acceptance criteria](#acceptance-criteria) below.
+3. Build the application image. Install dependencies from pyproject.toml,
    include the application, CLI scripts, fixtures, and Streamlit configuration,
    and bundle pinned BGE weights/tokenizer artifacts during build.
-3. Verify that the image loads BGE without network access to Hugging Face.
+4. Verify that the image loads BGE without network access to Hugging Face.
    Connectivity to the selected LLM provider remains necessary for generation
    and contextual question resolution.
-4. Run API and UI processes with PostgreSQL and Qdrant through Compose. Keep
-   Neo4j available for explicit graph operations without making it a dependency
-   of the current answer path. Verify dependency startup, persistent volumes,
-   ingestion/indexing commands, and the same fixture conversation.
-5. Publish a versioned application image to ECR after explicit approval.
-6. If EC2 hosting is approved, deploy the stack on one server, configure
+5. Run the API and UI with PostgreSQL, Neo4j, and Qdrant through Compose.
+   Verify dependency startup, persistent volumes, fixture ingestion, graph
+   synchronization, vector indexing, and the same linked investigation.
+6. Publish a versioned application image to ECR after explicit approval.
+7. If EC2 hosting is approved, deploy the stack on one server, configure
    persistent disk storage, and run the same end-to-end acceptance scenario.
 
 ## Model Packaging
@@ -110,7 +114,7 @@ against the packaged artifact/cache location before claiming bundled support.
 - Run FastAPI and Streamlit as separate processes. Container listeners must
   bind to the container interface, with host access restricted separately;
   the current host commands/configuration bind to 127.0.0.1.
-- Configure database, Qdrant, and EVIDENCEGRAPH_API_URL with the eventual
+- Configure PostgreSQL, Neo4j, Qdrant, and EVIDENCEGRAPH_API_URL with the eventual
   Compose service addresses. Container-to-container traffic must not use
   host-only localhost defaults. The API URL is a Streamlit process environment
   setting; the UI does not load that setting from .env automatically.
@@ -125,14 +129,27 @@ a high-availability solution.
 
 Temporary chat state is held in Streamlit session memory and may be lost on
 browser refresh, disconnection, or process replacement. Persistence acceptance
-checks concern canonical data and vector storage, not durable chat sessions.
+checks cover canonical data, graph relationships, and vector storage.
 
 ## Acceptance Criteria
 
+### Before application packaging
+
+- Verify a fixture relationship in PostgreSQL and its projection in Neo4j.
+  The [current fixture loader](GRAPH_PERSISTENCE.md#current-application-boundary)
+  leaves relationship extraction disabled.
+- Compare the same question at the same retrieval limit with and without
+  graph traversal. Confirm that traversal adds a linked source passage
+  absent from the vector results and that the verified passage reaches the LLM.
+- Confirm that `POST /ask` cites that passage and Streamlit displays it.
+  Check that a missing link produces no unsupported relationship claim
+  and that existing semantic questions and follow-ups still work.
+
+### Packaged release
+
 - Start the local stack using documented Compose commands.
-- Run fixture ingestion and indexing successfully.
-- Ask a representative question through the API.
-- Receive an answer grounded in the ingested evidence, with source references.
+- Repeat the investigation above after fixture ingestion, graph
+  synchronization, and vector indexing.
 - Ask follow-up questions through Streamlit and expand each answer's evidence.
   Verify New chat and session isolation using synthetic fixture data.
 - Confirm that /health is treated as process liveness only; verify actual
@@ -143,9 +160,10 @@ checks concern canonical data and vector storage, not durable chat sessions.
 
 ## Deferred Work
 
-After the deployed flow works, incrementally add live source fetching,
-scheduling, advanced retrieval and investigation scenarios, durable embedding
-caches, retry/recovery orchestration, performance tuning, and broader evaluation.
+After the deployed flow works, incrementally add BM25 keyword search,
+reranking, LangGraph orchestration, broader investigation scenarios, live
+source fetching, scheduling, durable embedding caches, retry/recovery
+orchestration, performance tuning, and broader evaluation.
 
 The full V1 scope remains the destination. These later capabilities are not
 claimed as part of the first deployment.
@@ -169,5 +187,6 @@ claimed as part of the first deployment.
 
 | Date | Change |
 | --- | --- |
+| 2026-12-26 | Required a cited answer using linked evidence before packaging so the first release demonstrates Neo4j retrieval alongside semantic search. |
 | 2026-12-20 | Recorded the verified API/Streamlit fixture baseline, both LLM providers, separate graph boundary, and pending application/model packaging requirements |
 | 2026-11-29 | Recorded the initial deployment proposal and previously agreed model-packaging direction |

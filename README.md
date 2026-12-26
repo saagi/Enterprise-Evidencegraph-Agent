@@ -43,31 +43,93 @@ The agent brings these records together, investigates the question and provides 
 - **Traceability** — Review the original evidence behind an answer.
 - **Decision support** — Identify missing information before making operational decisions.
 
-## Interactive architecture
+## System architecture
 
-Explore the system through **14 interactive architecture diagrams**, from a high-level business overview to individual technical components.
+The target architecture combines semantic search, keyword search, knowledge graphs and agentic orchestration to investigate engineering questions across enterprise systems.
+
+### 01 — Offline pipeline | Knowledge preparation
+
+Enterprise records are processed and indexed into complementary knowledge stores.
+
+```mermaid
+flowchart TB
+    J["Jira"] --> I["Ingestion"]
+    G["GitHub"] --> I
+    I --> E["Extraction"]
+    E --> P[("PostgreSQL")]
+    P --> C["Chunking"]
+    C --> B["BGE Embeddings"]
+    B --> Q[("Qdrant")]
+    C --> K[("BM25 Index")]
+    P -->|Entities and relationships| N[("Neo4j")]
+
+    classDef source fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef process fill:#e0e7ff,stroke:#6366f1,color:#312e81
+    classDef store fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+    class J,G source
+    class I,E,C,B process
+    class P,Q,K,N store
+```
+
+### 02 — Online pipeline | Agentic investigation
+
+#### A. Query understanding and hybrid retrieval
 
 ```mermaid
 flowchart LR
-    A["Jira & GitHub"] --> B["Data Ingestion"]
-    B --> C[("Knowledge Store")]
-    C --> D["Evidence Retrieval"]
-    D --> E["AI Answer Generation"]
-    E --> F["Answer with Sources"]
-    U["User Question"] --> D
+    U(["Question"]) --> A["FastAPI<br/>Context"]
+    A --> L["LangGraph<br/>Orchestration"]
+    L --> Q["Qdrant<br/>Semantic Search"]
+    L --> K["BM25<br/>Keyword Search"]
+    L --> N["Neo4j<br/>Graph Traversal"]
+    Q --> F["Hybrid Retrieval"]
+    K --> F
+    N -->|Linked evidence| F
+
+    classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef search fill:#ccfbf1,stroke:#0d9488,color:#134e4a
+    classDef ai fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    class U,A input
+    class Q,K,N search
+    class L,F ai
 ```
 
-The architecture explorer includes:
+| Retrieval strategy | Purpose |
+|---|---|
+| Semantic search | Contextual relevance |
+| Keyword search | Exact identifiers and technical terms |
+| Graph traversal | Connected entities and relationships |
+| Hybrid retrieval | Evidence fusion and deduplication |
 
-- System overview and component drill-down.
-- Data ingestion, storage and retrieval flows.
-- Investigation and answer generation workflows.
-- Current deployment and future architecture.
-- Dark and light themes.
+#### B. Evidence verification and response generation
 
-**[Explore the architecture](https://saagi.github.io/Enterprise-Evidencegraph-Agent/visualizations/architecture.html)**
+```mermaid
+flowchart LR
+    F["Merged Results"] --> V["PostgreSQL<br/>Verification"]
+    V --> R["Reranking"]
+    R -->|Evidence| L["LLM Generation"]
+    L --> C["Citation Checks"]
+    C --> U(["Chat Response"])
+    R -->|No evidence| M["Evidence Gap"]
+    M --> U
 
-After cloning the repository, open `docs/visualizations/architecture.html` directly in your browser. No application setup or API credentials are required for the visualization.
+    classDef ai fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef check fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef result fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class F,R,L ai
+    class V,C,M check
+    class U result
+```
+
+The agent verifies evidence against original records, prioritizes relevant passages and generates responses with traceable citations.
+
+> **Architecture scope:** These diagrams represent the target V1 architecture. See [Project Status](#project-status) for implementation progress.
+
+## Interactive architecture
+
+Explore 14 interactive architecture diagrams covering system design, component-level drill-down, investigation workflows and deployment.
+
+[**Launch Interactive Architecture Explorer →**](https://saagi.github.io/Enterprise-Evidencegraph-Agent/visualizations/architecture.html)
 
 ## Technology stack
 
@@ -90,14 +152,20 @@ After cloning the repository, open `docs/visualizations/architecture.html` direc
 - ✅ PostgreSQL persistence and semantic retrieval
 - ✅ Evidence-grounded answers with citations
 - ✅ Multi-turn conversational interface
-- ✅ Independent Neo4j graph projection
+- ✅ Neo4j graph projection and one-hop traversal, separate from chat
 - ✅ Interactive architecture explorer
 
-**Upcoming milestones**
+**Required before deployment**
+
+Connect Neo4j to the answer flow. For a Jira investigation, show that the agent
+can find a linked pull request missed by semantic search and cite the verified
+source in chat. [Track this milestone](docs/PROGRESS.md#next-milestone)
+
+**Subsequent milestones**
 
 - Application containerization and cloud deployment
 - Live Jira and GitHub integrations
-- Hybrid search, graph investigation and reranking
+- BM25 keyword search, broader graph investigation and reranking
 - LangGraph-based investigation orchestration
 - Retrieval and answer quality evaluation
 
@@ -191,16 +259,6 @@ python -m streamlit run app/ui.py
 See [Project Context](docs/PROJECT_CONTEXT.md) for additional configuration, troubleshooting and known limitations.
 
 </details>
-
-## Documentation
-
-| Resource | Description |
-|---|---|
-| [Architecture Explorer](https://saagi.github.io/Enterprise-Evidencegraph-Agent/visualizations/architecture.html) | Interactive system architecture |
-| [Project Context](docs/PROJECT_CONTEXT.md) | Implementation and technical overview |
-| [Design Decisions](docs/design/README.md) | Architectural decisions and tradeoffs |
-| [Development Progress](docs/PROGRESS.md) | Milestones and validation history |
-| [Deployment Plan](docs/DEPLOYMENT_PLAN.md) | Containerization and cloud strategy |
 
 ## License
 

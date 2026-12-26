@@ -1,14 +1,15 @@
-# Enterprise EvidenceGraph Agent ? Project Context
+# Enterprise EvidenceGraph Agent — Project Context
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-26
 
 ## Primary Delivery Intent
 
 Build a simple, understandable, deployed Jira/GitHub investigation flow
 before expanding scenarios or hardening individual subsystems.
 
-The local fixture-to-chat flow works. The next delivery milestone is Docker
-packaging and Compose verification, followed by explicitly approved cloud work.
+The local fixture-to-chat flow works with semantic search. Before Docker
+packaging, demonstrate that Neo4j traversal finds linked evidence that the
+LLM uses and cites in an answer. See the [milestone checklist](PROGRESS.md#next-milestone).
 
 Follow [AGENTS.md](../AGENTS.md), including the user's file-by-file approval
 workflow unless explicitly waived for the active task. Keep implementation
@@ -16,9 +17,9 @@ modular and reuse existing components.
 
 ## Current Working Flow
 
-Synthetic Jira/GitHub JSON ? canonical ingestion ? PostgreSQL ?
-source-aware chunking ? pinned BGE embeddings ? Qdrant ?
-PostgreSQL-verified passages ? configured LLM ? FastAPI ? Streamlit chat.
+Synthetic Jira/GitHub JSON → canonical ingestion → PostgreSQL →
+source-aware chunking → pinned BGE embeddings → Qdrant →
+PostgreSQL-verified passages → configured LLM → FastAPI → Streamlit chat.
 
 Neo4j projection and one-hop traversal are implemented separately. The current
 answer endpoint does not use graph traversal, hybrid retrieval, or LangGraph.
@@ -63,8 +64,10 @@ active embedding path.
   Passage bodies are reloaded from PostgreSQL.
 - Repeated unchanged upserts reuse point IDs, but embedding inference is
   repeated; embedding-result caching is not implemented.
-- Changed/removed content can leave old vectors. A stale match fails hash
-  verification; retrieval does not automatically remove it or refill results.
+- A hash mismatch against the stored passage fails the whole retrieval
+  request. There is no automatic cleanup or refill. An obsolete evidence
+  row retained after a source edit can still match its vector because
+  retrieval checks that row's content against the indexed hashes.
 - Model construction may download uncached artifacts. Offline operation
   requires cached artifacts and offline configuration.
 - Bundling pinned model/tokenizer artifacts in the Docker image is agreed
@@ -76,7 +79,7 @@ active embedding path.
   choice through LLM_PROVIDER.
 - OpenAI uses LLM_API_KEY and LLM_MODEL. Gemini uses GEMINI_API_KEY and
   GEMINI_MODEL. Live development checks used gemini-3.5-flash-lite.
-- POST /ask accepts a nonblank question up to 5,000 characters, limit 1?20
+- POST /ask accepts a nonblank question up to 5,000 characters, limit 1–20
   with default 5, and optional conversation context.
 - BGE loads once per API process. Retrieval is serialized around the shared
   model. GET /health reports process liveness, not dependency readiness.
@@ -103,13 +106,15 @@ active embedding path.
 The sample set contains four Jira tickets and seven PRs:
 
 - PAY-1842 / PR #829: original payment retry example.
-- PAY-1901 / PRs #901?903: multiple repositories, partial rollout, open tests.
-- ORD-2204 / PRs #904?905: regression and production rollback.
+- PAY-1901 / PRs #901–903: multiple repositories, partial rollout, open tests.
+- ORD-2204 / PRs #904–905: regression and production rollback.
 - REP-3102 / PR #906: rejected workaround closed without merging.
 
 The fixture milestone processed 11 artifacts, 37 events, and 27 evidence
 records, then indexed 49 passages. Repeat ingestion left row counts unchanged.
-Scenario retrieval checks used limit 15; the UI defaults to 5.
+The initial scenario checks used a limit of 15. At the UI limit of five,
+the [PAY-1901 baseline](PROGRESS.md#pay-1901-retrieval-baseline) returned
+only three distinct texts and missed PR #903's CI timeout explanation.
 
 After configuring the environment and initializing the canonical schema:
 
@@ -133,7 +138,8 @@ The fixture loader uses existing deterministic ingestion and per-artifact
 commits. It disables semantic relationship extraction and graph projection.
 Reingestion refreshes the same fixture identities; earlier artifacts remain
 committed if a later artifact fails. Entity resolution uses already stored
-entities; reingestion can resolve references to entities loaded on the first pass.
+entities. A second in-memory pass resolved additional references, but both
+passes produced zero relationships. Graph replay only copies stored edges.
 
 Git Bash/Conda terminal workarounds used successfully in this workspace:
 
@@ -148,27 +154,32 @@ is read from the UI process environment.
 
 ## Verification Status
 
-- Audit on 2026-12-20: 156 tests under tests/unit passed.
-- Five additional mocked tests in tests/storage/test_neo4j.py passed.
-- Repository-wide Ruff reported 17 existing issues; lint is not globally clean.
-- Recent API, UI, conversation, chunking, Qdrant, retrieval, and fixture-loader
-  checks included inline/mocked checks and live demonstrations. They are not
-  all represented by permanent pytest files.
-- Permanent provider tests include three mocked Gemini gateway cases.
-- Database-writing integration tests and full Mypy checks were not rerun
-  during this documentation audit.
-- Historical verification results remain in [PROGRESS.md](PROGRESS.md).
+The [2026-12-26 audit](PROGRESS.md#verification-on-2026-12-26) verified all
+49 indexed passages against PostgreSQL. FastAPI used live retrieval and a
+mocked LLM. Earlier live provider and browser demonstrations remain recorded
+in the progress log. Dedicated regression tests for the full retrieval and
+chat path are still missing.
+
+All 161 unit and mocked storage tests passed. Ruff reported 17 issues.
+Mypy reported 205 errors in 28 files with `--explicit-package-bases`.
+The audit excluded database-writing integration tests.
 
 ## Remaining Work and Limits
 
-1. Package API, Streamlit, scripts, fixtures, and pinned BGE artifacts for Docker.
-2. Verify the browser flow through Compose using container service addresses
-   and runtime secrets, with offline model loading.
-3. Proceed to ECR/cloud deployment only after the required explicit approval.
+1. Verify the [PAY-1901 investigation](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario).
+   Store and project the link to PR #903, combine graph and vector passages,
+   remove duplicates and verify the source text against PostgreSQL. Confirm
+   the citation through FastAPI and Streamlit. Test missing links and retain
+   PAY-1842 and PR #829 as the regression case.
+2. Once verified locally, package the API, Streamlit, scripts, fixtures, and
+   pinned BGE artifacts for Docker.
+3. Repeat the investigation through Compose with PostgreSQL, Neo4j, and Qdrant
+   using container service addresses, runtime secrets, and offline model loading.
+4. Proceed to ECR/cloud deployment only after the required explicit approval.
    EC2 hosting, region, sizing, and API access controls remain open decisions.
-4. Add focused permanent regression coverage and broader groundedness/retrieval
+5. Add focused permanent regression coverage and broader groundedness/retrieval
    evaluation, including evidence-sufficiency reporting.
-5. Later add BM25/hybrid retrieval, graph investigation, reranking, LangGraph,
+6. Later add BM25 keyword search, broader graph investigation, reranking, LangGraph,
    live connectors, and operational hardening.
 
 Known limits include duplicate artifact/evidence passages in retrieval,

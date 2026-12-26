@@ -12,10 +12,12 @@ remains authoritative for actual behavior.
 | Graph persistence and recovery | [Graph persistence](../GRAPH_PERSISTENCE.md) | Implemented; operational behavior and limitations documented |
 | Answers, API, interface, and conversation | [Answer generation](ANSWER_GENERATION.md) | OpenAI/Gemini gateways, FastAPI, dark Streamlit chat, bounded conversation context, and source references implemented; local fixture flow verified. Broader groundedness evaluation remains pending. |
 
-The current application uses semantic retrieval and PostgreSQL verification.
-Neo4j is a separately implemented projection; graph traversal, hybrid retrieval,
-and LangGraph are not connected to the answer endpoint. Packaging and hosting
-status are recorded in [the deployment plan](../DEPLOYMENT_PLAN.md).
+The current answer endpoint uses semantic retrieval and PostgreSQL verification.
+Neo4j projection and one-hop traversal work separately. Before Docker packaging,
+the agent must use linked evidence in a cited answer. See the
+[answer design](ANSWER_GENERATION.md#graph-grounded-answers) and
+[deployment checks](../DEPLOYMENT_PLAN.md#before-application-packaging).
+BM25, reranking, and LangGraph orchestration remain later work.
 
 ## Maintenance rules
 

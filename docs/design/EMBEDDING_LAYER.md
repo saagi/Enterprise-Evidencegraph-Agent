@@ -3,7 +3,7 @@
 | Record field | Value |
 | --- | --- |
 | Status | BGE-small, source-aware chunking, Qdrant indexing, and PostgreSQL-verified semantic retrieval implemented. Fixture retrieval and the local answer flow have been demonstrated. Operational indexing workflows and application packaging remain deferred or pending. |
-| Last updated | 2026-12-20 |
+| Last updated | 2026-12-26 |
 | Pending verification | Retrieval quality, comprehensive tokenizer/chunking cases, CPU latency/memory benchmarks, and container packaging |
 
 On 2026-11-09 the user selected `BAAI/bge-small-en-v1.5`, superseding the
@@ -51,7 +51,7 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Implemented in the manual index/search path; retrieval deduplication remains deferred. |
+| Status | Both record types are indexed. Removing duplicate passages when combining graph and vector results is required before packaging and remains pending. Broader ranking improvements are deferred. |
 | Decision | Index both normalized artifact chunks and derived evidence. |
 | Rationale | Artifact passages retain context that extraction may miss; evidence provides focused, source-backed statements with canonical references. |
 | Alternatives | Evidence-only indexing reduces duplication but narrows coverage. Artifact-only indexing loses a direct retrieval path to evidence IDs. |
@@ -189,7 +189,7 @@ the LangGraph investigation agent remain separate work.
 | Rationale | Avoid deleting useful searchable content before replacement is ready. |
 | Alternatives | Delete-and-rebuild is simpler but can leave a retrieval gap; retaining every old vector creates stale results indefinitely. |
 | Tradeoffs | Partial runs may temporarily retain stale/duplicate results. Upload-then-delete is not an atomic publication mechanism. Retry/recovery must handle ambiguous network outcomes, repeated upserts, and cleanup failure. |
-| Current behavior | Upserts do not remove obsolete points. PostgreSQL hydration rejects stale text/input hashes; a stale match fails retrieval rather than being silently skipped or repaired. |
+| Current behavior | Upserts leave obsolete points in place. A text or input hash mismatch fails retrieval. An obsolete evidence row retained in PostgreSQL can still pass these checks if its stored content and embedding input remain unchanged. |
 
 ## D13: Separate PostgreSQL storage responsibilities
 
@@ -256,7 +256,16 @@ Preserve provenance, enforce token limits, use deterministic vector identities,
 and surface failures from the start. Database schema changes still require
 separate approval.
 
-### Current implementation checkpoint (2026-12-20)
+### Retrieval baseline (2026-12-26)
+
+The [PAY-1901 search](../PROGRESS.md#pay-1901-retrieval-baseline) returned
+three distinct texts in five slots. The PR #901 body and one Jira comment
+each appeared twice, once as an artifact passage and once as extracted
+evidence. Grouping citations in Streamlit happens after generation, so it
+cannot recover those slots. The graph milestone requires removing duplicates
+before generation while preserving source references.
+
+### Implementation checkpoint (2026-12-20)
 
 - The local fixture path reaches answers through the CLI, FastAPI, and
   Streamlit. The API and CLI share app/retrieval.py; Neo4j is not part of
@@ -364,13 +373,17 @@ The earlier schema-first sequence is superseded by the working-flow-first
 delivery intent. The D01-D11 core described above is implemented; partial
 operational decisions remain explicitly deferred.
 
-1. Package the application and pinned BGE model/tokenizer artifacts during
-   image build, then verify the same fixture question through local Compose.
-2. Verify offline model loading, container startup, volumes, and source
-   traceability before an explicitly approved ECR/cloud deployment.
-3. Expand retrieval and groundedness evaluation, including top-k duplication,
+1. Verify the [graph-grounded answer](ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
+   locally. Combine linked and vector evidence, remove duplicates and confirm
+   the answer cites the verified PR #903 passage.
+2. Package the application and pinned BGE model/tokenizer artifacts during
+   image build.
+3. Repeat the investigation through Compose. Verify offline model loading,
+   service startup, persistent volumes and source traceability.
+4. Publish to ECR and deploy to the selected host only after explicit approval.
+5. Expand retrieval and groundedness evaluation, including top-k duplication,
    incomplete multi-PR evidence, stale indexes, and query-token limits.
-4. Introduce reviewed chunk/cache/workflow schemas, incremental inference
+6. Introduce reviewed chunk/cache/workflow schemas, incremental inference
    reuse, safe cleanup, retry orchestration, and saved reports only when a
    concrete requirement justifies that later increment.
 
@@ -418,6 +431,7 @@ Recheck mutable provider capabilities and terms before implementing adapters.
 
 | Date | Change | Reason |
 | --- | --- | --- |
+| 2026-12-26 | Placed graph-grounded retrieval and passage deduplication before packaging. Clarified the limits of hash verification. | Duplicate PAY-1901 passages consumed two of five slots. The release requires a cited source missed by vector search. |
 | 2026-12-20 | Reconciled BGE chunking, Qdrant storage/identities, shared PostgreSQL hydration, CLI commands, settings, and recorded fixture verification with the code; marked operational cache/workflow/retry/cleanup/reporting decisions deferred and packaging pending | Repository-wide audit found current statuses still described the 2026-11-09 pre-indexing checkpoint. Preserve historical milestones while distinguishing implemented behavior from later designs. |
 | 2026-11-09 | Kept section extraction private to the chunker and prioritized a working chunk-to-search path before cache/workflow complexity | User requested clean modular implementation without unnecessary intermediate layers or test scaffolding |
 | 2026-11-09 | Specified initial source-section mapping, text validation, and evidence ownership for D02 | Ground chunking in existing connector fields and prevent invented content or ambiguous provenance |
