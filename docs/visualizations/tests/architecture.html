@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture diagram checks</title>
+  <link rel="stylesheet" href="../styles/architecture.css">
+  <script src="../scripts/architecture-data.js"></script>
+  <script src="../scripts/renderer.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Architecture diagram checks</h1>
+    <p id="report" role="status">Checking views…</p>
+    <pre id="failures"></pre>
+    <div style="position: absolute; visibility: hidden; overflow: hidden; width: 1px; height: 1px">
+      <div id="board"></div>
+      <div id="legend"></div>
+      <div id="connections"></div>
+    </div>
+  </main>
+  <script>
+    // Open this page directly in a browser. A resize across the phone breakpoint
+    // reruns the checks using the other layout.
+    function checkViews() {
+      const { views, nodes } = ARCHITECTURE;
+      const board = document.getElementById("board");
+      const failures = [];
+      let checks = 0;
+      function check(condition, message) {
+        checks++;
+        if (!condition) failures.push(message);
+      }
+      const root = document.documentElement;
+      check(getComputedStyle(root).colorScheme === "dark", "Default theme must be dark");
+      Diagram.draw(views.overview, () => {});
+      const system = board.querySelector('[data-id="system"] strong');
+      check(system.textContent === "Enterprise AI Investigation Agent", "Incorrect platform name");
+      const normal = board.querySelector(".edge.normal");
+      const darkStroke = getComputedStyle(normal).stroke;
+      for (const theme of ["light", "dark"]) {
+        root.dataset.theme = theme;
+        check(getComputedStyle(root).colorScheme === theme, theme + " color scheme missing");
+        for (const edge of board.querySelectorAll(".edge")) {
+          const marker = board.querySelector("#tip-" + edge.classList[1] + " path");
+          check(getComputedStyle(marker).fill === getComputedStyle(edge).stroke,
+            theme + " arrowhead and connector colors differ");
+        }
+        if (theme === "light") check(getComputedStyle(normal).stroke !== darkStroke, "Connector theme unchanged");
+      }
+      delete root.dataset.theme;
+      for (const [key, view] of Object.entries(views)) {
+        const ids = Object.keys(view.positions);
+        for (const id of ids) {
+          check(Boolean(nodes[id]), key + " missing component " + id);
+          const child = nodes[id]?.target;
+          check(!child || Boolean(views[child]), key + " invalid link " + child);
+          check(view.edges.some(([a, b]) => a === id || b === id), key + " disconnected " + id);
+        }
+        for (const [a, b, label] of view.edges) {
+          check(ids.includes(a) && ids.includes(b) && label, key + " invalid edge " + a + " → " + b);
+        }
+        let selected;
+        const size = Diagram.draw(view, id => { selected = id; });
+        const buttons = [...board.querySelectorAll("button")];
+        check(buttons.length === ids.length, key + " node count");
+        check(board.querySelectorAll(".edge").length === view.edges.length, key + " connector count");
+        for (const button of buttons) {
+          button.click();
+          check(selected === button.dataset.id, key + " component selection");
+          check(button.scrollHeight <= button.clientHeight + 1, key + " overflow " + button.dataset.id);
+          check(button.offsetLeft >= 0 && button.offsetLeft + button.offsetWidth <= size.width &&
+            button.offsetTop >= 0 && button.offsetTop + button.offsetHeight <= size.height,
+            key + " out of bounds " + button.dataset.id);
+        }
+        const labels = [...board.querySelectorAll("text")];
+        const boxes = [...buttons, ...labels].map(el => el.getBoundingClientRect());
+        boxes.forEach((a, i) => {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const b = boxes[j];
+            check(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+              key + " overlap " + [...buttons, ...labels][i].textContent + " / " + [...buttons, ...labels][j].textContent);
+          }
+        });
+      }
+      check(!views.retrieval.positions.graph, "Neo4j must stay separate from current search");
+      check(views.future.planned, "Future view must be marked as proposed");
+      check(views.storage.edges.some(([a, b, , type]) => b === "graph" && type === "optional"),
+        "Graph projection must be optional");
+      const count = Object.keys(views).length;
+      document.getElementById("report").textContent =
+        count + " views · " + checks + " checks · " + failures.length + " failures";
+      document.getElementById("failures").textContent = failures.join("\n");
+    }
+    window.addEventListener("load", checkViews);
+    matchMedia("(max-width: 700px)").addEventListener("change", checkViews);
+  </script>
+</body>
+</html>

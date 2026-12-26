@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Enterprise AI Investigation Agent · Architecture</title>
+  <script>
+    // Apply the saved preference before the first paint, including on file URLs.
+    try {
+      if (localStorage.getItem("investigation.architecture.theme") === "light") {
+        document.documentElement.dataset.theme = "light";
+      }
+    } catch {
+      // Some browsers restrict storage for local files. Dark is the default.
+    }
+  </script>
+  <link rel="stylesheet" href="styles/architecture.css">
+  <script defer src="scripts/architecture-data.js"></script>
+  <script defer src="scripts/renderer.js"></script>
+  <script defer src="scripts/navigation.js"></script>
+</head>
+<body>
+  <header>
+    <button id="menu" aria-label="Toggle navigation" aria-controls="navigation" aria-expanded="false" data-icon="menu"></button>
+    <div class="brand"><span class="mark" data-icon="network"></span><span>Enterprise AI Investigation Agent</span></div>
+    <span class="product">Architecture</span>
+    <span class="scope">Local demo</span>
+    <button id="theme" aria-label="Switch to light mode" title="Switch to light mode">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <g class="sun">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>
+        </g>
+        <path class="moon" d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/>
+      </svg>
+    </button>
+    <button id="fullscreen" title="Full screen" aria-label="Full screen" data-icon="expand"></button>
+  </header>
+  <div class="workspace">
+    <nav id="navigation" aria-label="Architecture views"></nav>
+    <main>
+      <nav id="breadcrumbs" aria-label="Breadcrumb"></nav>
+      <h1 id="title" tabindex="-1"></h1>
+      <p id="summary"></p>
+      <section id="diagram" aria-labelledby="title">
+        <div id="viewport" tabindex="0" aria-label="Architecture canvas. Drag to pan or use arrow keys.">
+          <div id="surface"><div id="board"></div></div>
+        </div>
+        <div class="tools">
+          <div id="legend"></div>
+          <div class="zoom">
+            <button id="out" aria-label="Zoom out" title="Zoom out">−</button>
+            <output id="scale" aria-label="Zoom"></output>
+            <button id="in" aria-label="Zoom in" title="Zoom in">+</button>
+            <button id="fit" title="Fit diagram" aria-label="Fit diagram" data-icon="fit"></button>
+          </div>
+        </div>
+      </section>
+      <div id="foot">
+        <p id="hint"></p>
+        <button id="outline" aria-expanded="false" aria-controls="connections">View as list</button>
+      </div>
+      <section id="connections" hidden aria-label="Components and connections"></section>
+      <noscript>Enable JavaScript in your browser to explore the architecture.</noscript>
+    </main>
+  </div>
+  <dialog id="inspector" aria-labelledby="component-name">
+    <form method="dialog"><button aria-label="Close details" title="Close details">×</button></form>
+    <span id="component-icon"></span>
+    <p id="component-status"></p>
+    <h2 id="component-name"></h2>
+    <p id="detail"></p>
+    <div id="implementation"><h3>Implementation</h3><a id="source" target="_blank" rel="noopener"></a></div>
+    <div id="related"></div>
+  </dialog>
+</body>
+</html>
