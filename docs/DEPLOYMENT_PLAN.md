@@ -1,10 +1,11 @@
 # Initial Deployment Plan
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 
 Status: The local fixture-to-answer flow, FastAPI endpoint, and dark Streamlit
-multi-turn chat are implemented and user-verified. Graph-grounded answers
-remain pending and must pass local verification before application packaging.
+multi-turn chat are implemented and user-verified. Graph-assisted answers
+passed live Gemini checks. The same flow must pass through FastAPI and
+Streamlit before application packaging.
 Image publication and cloud deployment remain pending.
 
 ## Objective
@@ -18,16 +19,16 @@ Jira/GitHub fixtures → canonical processing → PostgreSQL persistence →
 chunking → BGE embeddings → Qdrant indexing → verified PostgreSQL passages →
 provider-generated answer → FastAPI → Streamlit chat.
 
-Neo4j projection and replay work independently. The current `/ask` endpoint
-uses semantic retrieval alone. The first release must also demonstrate a
-cited answer that uses evidence found through a Neo4j relationship.
+The CLI can generate cited answers using Neo4j and vector retrieval.
+The current `/ask` endpoint uses semantic retrieval alone. The first
+release must demonstrate the combined path in chat.
 
 ## Decisions and Status
 
 | Decision | Status |
 | --- | --- |
 | FastAPI backend and separate Streamlit UI process | Implemented locally; container services pending |
-| Combine Neo4j and vector evidence for cited answers | Required before application packaging. Implementation and verification pending. |
+| Combine Neo4j and vector evidence for cited answers | Verified with Gemini. FastAPI and Streamlit integration remains a packaging prerequisite. |
 | Package the application with Docker | Agreed direction; application image pending |
 | Bundle pinned BGE model/tokenizer artifacts during image build | Agreed; packaging pending |
 | Store the application image in Amazon ECR | Agreed direction; publication pending |
@@ -50,7 +51,7 @@ has been added, and no API/UI Compose services or bundled-model image are implem
 | Streamlit process; container pending | Temporary chat state, dark interface, and expandable evidence; calls FastAPI |
 | Bundled BGE-small; image packaging pending | CPU embeddings using the pinned model revision |
 | PostgreSQL container | Authoritative canonical data with persistent storage |
-| Neo4j container | Persistent graph projection. The planned answer flow uses it to find linked evidence. |
+| Neo4j container | Persistent graph projection used by CLI graph retrieval. API integration is pending. |
 | Qdrant container | Derived vector index with persistent storage |
 | Configured OpenAI or Gemini API | External question resolution and answer generation through LLMGateway |
 
@@ -141,7 +142,8 @@ checks cover canonical data, graph relationships, and vector storage.
 - Verified locally on 2026-12-27. At the same candidate count and final
   limit, [combined retrieval](../README.md#compare-vector-and-graph-retrieval)
   included PR #903's CI timeout once. Vector-only selection omitted it.
-- Confirm that the verified passage reaches the LLM.
+- Verified on 2026-12-27. [Live Gemini answers](PROGRESS.md#2026-12-27-step-5-verified-with-live-gemini-answers)
+  cited PR #903 for the timeout and PR #906 for the rejected workaround.
 - Confirm that `POST /ask` cites that passage and Streamlit displays it.
   Check that a missing link produces no unsupported relationship claim
   and that existing semantic questions and follow-ups still work.
@@ -188,6 +190,7 @@ claimed as part of the first deployment.
 
 | Date | Change |
 | --- | --- |
+| 2026-12-27 | Verified model input and live citations. FastAPI and Streamlit checks remain required before packaging. |
 | 2026-12-27 | Verified the retrieval comparison. Model input, generated citations and Streamlit verification remain pending. |
 | 2026-12-26 | Verified fixture references through Neo4j replay. The model input, answer citation and Streamlit checks remain pending. |
 | 2026-12-26 | Required a cited answer using linked evidence before packaging so the first release demonstrates Neo4j retrieval alongside semantic search. |

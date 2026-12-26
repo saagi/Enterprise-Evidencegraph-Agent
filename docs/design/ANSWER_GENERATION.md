@@ -4,8 +4,8 @@ Last updated: 2026-12-27
 
 Status: CLI, FastAPI, and dark Streamlit multi-turn chat are implemented.
 The user verified the local answer, follow-up, and expanded-fixture flows live.
-Graph-grounded answers are the next milestone. Docker packaging, broader
-groundedness evaluation, and persistent sessions remain pending.
+Graph-assisted generation and citations passed two live Gemini checks.
+Connecting combined retrieval to FastAPI and Streamlit is the next milestone.
 
 ## Scope
 
@@ -16,8 +16,8 @@ and Streamlit still use semantic retrieval alone.
 
 ## Graph-grounded answers
 
-**Agreed on 2026-12-26. Answer integration pending.** Verify one linked Jira and
-GitHub investigation before Docker packaging. Vector search can miss a
+**Implemented in the answer generator on 2026-12-27.** Verify the same path
+through chat before Docker packaging. Vector search can miss a
 related pull request when the question uses different wording. A graph
 lookup adds work to each linked investigation, but lets the agent follow
 an explicit relationship and recover the source that supports it.
@@ -53,7 +53,19 @@ the same text from that artifact also came from vector search.
 The CLI passes the verified question graph to `retrieve_passages` when
 `--graph` is present. The result retains directed relationships on matching
 passages. The answer generator currently uses the existing citation fields.
-Passing relationship context to the model and verifying citations remain pending.
+
+### Relationship context for answers
+
+[`generate_answer`](../../app/answering.py) groups links by source entity,
+relationship type and target entity. It sends each directed link once with
+the distinct passage labels associated with its endpoints. Vector-only
+prompts omit the `relationships` field and the graph instructions.
+
+The prompt treats `REFERENCES` and `MENTIONS` as pointers to evidence.
+`DISCUSSED_IN` alone cannot establish implementation, and `IMPLEMENTED_BY`
+cannot establish production deployment. Claims require supporting passage
+text. Only passage labels are citable. The response schema is unchanged,
+and full relationship provenance remains in retrieval results.
 
 ### PAY-1901 acceptance scenario
 
@@ -76,20 +88,21 @@ and five final slots, vector-only selection omitted the CI timeout. Combined
 selection returned it once at position three. A separate run with only five
 vector candidates recovered it directly from PostgreSQL through the graph.
 
-**Pending answer verification.** Use the same fixtures, question and limit
-of five for both runs. The answer can already recommend keeping the ticket
-open from Jira alone. To demonstrate what the graph adds, verify each step.
+**Verified live answers, 2026-12-27.** Gemini received five passages and
+three directed links for PAY-1901. The CI timeout appeared once in the
+input. The answer cited PR #903 for that blocker and identified the worker
+rollout as a separate condition. For REP-3102, five passages and two links
+led to an answer citing PR #906 and the ticket. It correctly distinguished
+the rejected workaround from an implemented fix.
 
-1. Resolve the standalone question to PAY-1901 and follow the incoming
-   reference from PR #903. Confirm its identity and source in PostgreSQL.
-2. Verify that the PR passage reaches the model once after combining the
-   results. Preserve its citation even when both paths find the same text.
-3. Confirm that `POST /ask` explains the CI timeout and cites PR #903 for
+**Remaining application checks**
+
+1. Confirm that `POST /ask` explains the CI timeout and cites PR #903 for
    that detail. Expand the citation in Streamlit and compare the text with
-   the source. The worker production rollout is a separate closure condition.
-4. Test a missing link. The answer may still use verified semantic evidence,
+   the source. Repeat the REP-3102 rejection case in chat.
+2. Test a missing link. The answer may still use verified semantic evidence,
    but must make no unsupported claim about the link or the timeout.
-5. Repeat the PAY-1842 and PR #829 investigation with a follow-up. Check
+3. Repeat the PAY-1842 and PR #829 investigation with a follow-up. Check
    that the answer distinguishes a merged fix from production deployment.
 
 See the [release checks](../DEPLOYMENT_PLAN.md#before-application-packaging).
@@ -251,15 +264,16 @@ insufficient_evidence=false, and another overstating a root cause. These are
 known answer-quality limitations. Older displayed answers are snapshots and
 are not automatically revalidated after source updates.
 
-Answer generation sends the question and retrieved passages to the configured
-LLM provider. Live checks use synthetic fixture data.
+Answer generation sends the question, retrieved passages and any associated
+relationship context to the configured LLM provider. Live checks use synthetic fixture data.
 
 ## Validation
 
-Permanent model tests include three mocked Gemini adapter cases. The recent
-answering, context, API, and Streamlit checks were run inline/in memory; dedicated
-permanent test modules for those components have not yet been added. Live
-provider checks used synthetic fixtures with explicit approval.
+The [integration test](../../tests/integration/test_graph_projection_integration.py)
+checks model input and citation mapping with a simulated gateway response,
+both when a PR appears in vector results and when the graph alone recovers it.
+All 211 tests passed. Separate [live Gemini checks](../PROGRESS.md#2026-12-27-step-5-verified-with-live-gemini-answers)
+verified fixture citations against the original text, IDs and offsets.
 
 The 2026-12-20 repository verification passed 156 unit tests and five mocked
 storage checks. Broad Ruff checking reported 17 existing issues; the complete
@@ -270,6 +284,8 @@ milestones and [project context](../PROJECT_CONTEXT.md) for the current resume p
 
 | Date | Change |
 | --- | --- |
+| 2026-12-27 | Implemented relationship context and verified live Gemini citations for PAY-1901 and REP-3102. The API and UI still use semantic retrieval. |
+| 2026-12-27 | Proposed sending directed links alongside passage labels while keeping citations grounded in source text. |
 | 2026-12-27 | Verified combined retrieval on PAY-1901 with equal vector budgets, plus a separate graph-only recovery of the CI blocker. |
 | 2026-12-27 | Chose to recheck deterministic link evidence on read because replay does not remove stale links. |
 | 2026-12-27 | Separated candidate and final passage limits in the retrieval design to improve source coverage while bounding model input. |

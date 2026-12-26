@@ -3,6 +3,50 @@
 The newest entry is the current resume point. Earlier entries preserve the
 implementation status and verification results observed on their dates.
 
+## 2026-12-27: Step 5 verified with live Gemini answers
+
+The [answer generator](../app/answering.py) now sends each directed relationship
+once with its associated passage labels. Citations still point to source text.
+Vector-only requests omit relationship context.
+
+Two synthetic investigations ran through local BGE, Qdrant, Neo4j, PostgreSQL
+and the configured Gemini model. Each used five passages. All returned
+citations matched the fixture text, source IDs and character offsets.
+
+| Question | Live result | Evidence |
+| --- | --- | --- |
+| Can we close the duplicate payment incident PAY-1901? | No. The worker rollout and regression validation were still pending. | Three links. Gemini cited PR #902 for the rollout and [PR #903](../tests/fixtures/github/PR-903.json) for the intermittent CI timeout. The timeout passage appeared once in the input. |
+| Was REP-3102 fixed? | No. The rejected workaround never merged. The replacement remained a proposal. | Two links. Gemini cited [PR #906](../tests/fixtures/github/PR-906.json) and [REP-3102](../tests/fixtures/jira/REP-3102.json). |
+
+All 211 tests passed. The [integration test](../tests/integration/test_graph_projection_integration.py)
+uses a simulated model response to check the prompt and citation mapping.
+The two live Gemini checks ran separately. Neither exercised FastAPI or Streamlit.
+
+### Next milestone
+
+- [x] Step 1. Resolve explicit Jira keys and repository-scoped PRs.
+- [x] Step 2. Verify directed one-hop Neo4j relationships against PostgreSQL.
+- [x] Step 3. Recover supporting passages from linked records.
+- [x] Step 4. Combine graph and vector results, verify sources and remove duplicate text.
+- [x] Step 5. Supply verified links and passages to the model and check live citations.
+- [ ] Step 6. Connect combined retrieval to FastAPI and Streamlit, including follow-ups.
+- [ ] Step 7. Verify the full investigation in the browser before Docker packaging.
+
+### Resume here
+
+The CLI supports [graph-assisted answers](../README.md#generate-a-graph-assisted-answer).
+The API and Streamlit still use semantic retrieval alone. Start Step 6 in
+[`app/api.py`](../app/api.py) by connecting the existing question lookup
+to the standalone question produced after conversation resolution.
+
+### Acceptance criteria
+
+- At the same five-passage limit, verify that `POST /ask` identifies both
+  PAY-1901 blockers and cites PR #903 for the CI timeout. Expand the
+  citation in Streamlit and compare it with the source.
+- Verify the [remaining scenarios](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario),
+  including missing links, REP-3102's rejected workaround and a PAY-1842 follow-up.
+
 ## 2026-12-27: Linked evidence and combined retrieval verified
 
 The [CLI comparison](../README.md#compare-vector-and-graph-retrieval) used
@@ -16,7 +60,8 @@ rollback, rejected workaround and fallback for an unscoped PR. The
 [integration scenario](../tests/integration/test_graph_projection_integration.py)
 checks duplicate and missing vectors, explicit limits and stale link evidence.
 All 211 tests passed. No LLM or browser was involved in this comparison.
-The [next milestone](#next-milestone) is a cited answer using the linked passage.
+The subsequent [live answer checks](#2026-12-27-step-5-verified-with-live-gemini-answers)
+covered generation and citation mapping.
 
 ## 2026-12-27: Standalone question lookup verified
 
@@ -107,33 +152,6 @@ These baseline checks preceded deterministic relationship extraction.
   `--explicit-package-bases`, it checked 67 files under `app/`, `scripts/`
   and `tests/` and reported 205 errors across 28 files.
 
-### Next milestone
-
-- [x] Establish a vector-only baseline that misses linked PR evidence.
-- [x] Populate and verify relationships for representative Jira/GitHub fixtures.
-- [x] Resolve explicit Jira keys and repository-scoped PRs in standalone questions.
-- [x] Retrieve one-hop neighbors and verify directed relationships against PostgreSQL.
-- [x] Recover the supporting source passages from the linked records.
-- [x] Combine graph and vector retrieval results and remove duplicates.
-- [x] Verify supporting evidence against authoritative PostgreSQL records.
-- [ ] Supply verified graph-derived evidence to the LLM.
-- [ ] Preserve source citations and relationship provenance.
-- [ ] Verify the complete investigation through FastAPI and Streamlit.
-
-### Acceptance criteria
-
-- Follow the [PAY-1901 acceptance scenario](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
-  and show that traversal adds the verified PR #903 passage at the same limit.
-- Confirm that the generated answer cites the supporting source passages.
-- Verify that missing relationships do not produce unsupported claims.
-- Retain semantic retrieval and follow-ups for PAY-1842 and PR #829.
-
-### Resume here
-
-Pass the verified graph-derived passages and relationship context into
-answer generation. Verify that PR #903's CI timeout reaches the model
-once and that the answer cites it in FastAPI and Streamlit.
-
 ## 2026-12-20: Multi-turn chat, expanded fixtures, and documentation audit
 
 - The user verified the local multi-turn Streamlit chat and expanded sample-data
@@ -177,7 +195,7 @@ once and that the answer cites it in FastAPI and Streamlit.
   and live demonstrations. Dedicated permanent regression files for all these
   newer components are still missing; fixture examples are not broad evaluation.
 
-### Resume here
+### Plan as of 2026-12-20
 
 - Next: Docker packaging for the API and separate Streamlit process, with pinned
   BGE weights/tokenizer bundled at image build. Verify the same browser flow
@@ -311,7 +329,7 @@ once and that the answer cites it in FastAPI and Streamlit.
 - Recorded docs/DEPLOYMENT_PLAN.md. Build-time bundling of pinned BGE artifacts
   is agreed; application packaging and deployment remain pending.
 
-### Resume here
+### Plan as of 2026-11-29
 
 - Next: use the existing LLM gateway to generate an answer from verified
   retrieved passages, with evidence references and explicit uncertainty.

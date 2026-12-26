@@ -16,6 +16,8 @@ venv/
 # Local tooling
 .coverage
 htmlcov/
+# Serena MCP
+.serena/
 
 # Generated packaging files and tool caches
 *.egg-info/

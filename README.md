@@ -153,14 +153,14 @@ Explore 14 interactive architecture diagrams covering system design, component-l
 - ✅ PostgreSQL persistence and semantic retrieval
 - ✅ Evidence-grounded answers with citations
 - ✅ Multi-turn conversational interface
-- ✅ [Combined retrieval](#compare-vector-and-graph-retrieval) with verified one-hop Neo4j links in the CLI
+- ✅ [Graph-assisted CLI answers](#generate-a-graph-assisted-answer) with verified one-hop Neo4j links and source citations
 - ✅ Interactive architecture explorer
 
 **Required before deployment**
 
-Connect Neo4j to the answer flow. For a Jira investigation, show that the agent
-can find a linked pull request missed by semantic search and cite the verified
-source in chat. [Track this milestone](docs/PROGRESS.md#next-milestone)
+Connect combined retrieval to FastAPI and Streamlit. Verify that the chat
+answer explains the PAY-1901 CI timeout and cites PR #903.
+[Track Steps 6 and 7](docs/PROGRESS.md#next-milestone)
 
 **Subsequent milestones**
 
@@ -273,6 +273,22 @@ A `null` score means the passage came only from the graph.
 (default 5). Set either in the environment or `.env`. CLI `--limit` and
 the API request's `limit` override the final count. The API and Streamlit
 still use vector search without graph traversal.
+
+### Generate a graph-assisted answer
+
+After indexing and replay, add `--answer` to send the question, selected
+passages and relationship context to your configured LLM provider.
+
+```bash
+python -m scripts.semantic_search --query "Can we close the duplicate payment incident PAY-1901?" --graph --answer
+python -m scripts.semantic_search --query "Was REP-3102 fixed?" --graph --answer
+```
+
+Inspect `answer.citations` for the original text and `matches` for the
+relationship details. In the [live Gemini checks](docs/PROGRESS.md#2026-12-27-step-5-verified-with-live-gemini-answers),
+the first answer cited PR #903 for the CI timeout and identified the pending
+worker rollout. The second cited PR #906 and explained why the rejected
+workaround left REP-3102 unresolved.
 
 ### Launch the application
 

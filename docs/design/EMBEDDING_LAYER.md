@@ -3,7 +3,7 @@
 | Record field | Value |
 | --- | --- |
 | Status | BGE-small, source-aware chunking, Qdrant indexing, and PostgreSQL-verified semantic retrieval implemented. Fixture retrieval and the local answer flow have been demonstrated. Operational indexing workflows and application packaging remain deferred or pending. |
-| Last updated | 2026-12-26 |
+| Last updated | 2026-12-27 |
 | Pending verification | Retrieval quality, comprehensive tokenizer/chunking cases, CPU latency/memory benchmarks, and container packaging |
 
 On 2026-11-09 the user selected `BAAI/bge-small-en-v1.5`, superseding the
@@ -51,7 +51,7 @@ the LangGraph investigation agent remain separate work.
 
 | Field | Details |
 | --- | --- |
-| Status | Both record types are indexed. Removing duplicate passages when combining graph and vector results is required before packaging and remains pending. Broader ranking improvements are deferred. |
+| Status | Both record types are indexed. Retrieval merges identical text within each artifact before generation. Broader ranking improvements are deferred. |
 | Decision | Index both normalized artifact chunks and derived evidence. |
 | Rationale | Artifact passages retain context that extraction may miss; evidence provides focused, source-backed statements with canonical references. |
 | Alternatives | Evidence-only indexing reduces duplication but narrows coverage. Artifact-only indexing loses a direct retrieval path to evidence IDs. |
@@ -262,8 +262,8 @@ The [PAY-1901 search](../PROGRESS.md#pay-1901-retrieval-baseline) returned
 three distinct texts in five slots. The PR #901 body and one Jira comment
 each appeared twice, once as an artifact passage and once as extracted
 evidence. Grouping citations in Streamlit happens after generation, so it
-cannot recover those slots. The graph milestone requires removing duplicates
-before generation while preserving source references.
+cannot recover those slots. The [combined retrieval implementation](ANSWER_GENERATION.md#combined-retrieval)
+now removes exact duplicates before generation while preserving source references.
 
 ### Implementation checkpoint (2026-12-20)
 
@@ -297,6 +297,8 @@ before generation while preserving source references.
 | BGE_MODEL_REVISION | 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a |
 | QDRANT_URL | http://127.0.0.1:6333 |
 | QDRANT_COLLECTION | evidencegraph_bge_small_v1 |
+| VECTOR_CANDIDATE_LIMIT | 15, raised to the requested final count if larger |
+| FINAL_PASSAGE_LIMIT | 5, overridable per request |
 | QDRANT_TIMEOUT_SECONDS | 30 seconds |
 | Collection compatibility | 384 dimensions, Cosine distance, and exact model/revision/query-instruction/normalization metadata |
 | Legacy embedding settings | COHERE_API_KEY, EMBEDDING_MODEL, EMBEDDING_DIMENSIONS, and EMBEDDING_TIMEOUT_SECONDS belong to the retained Cohere adapter; they do not configure BGE. |
@@ -317,10 +319,11 @@ with no supported text is an explicit indexing error.
 
 Queries retrieve original passage text from PostgreSQL. Any invalid ownership,
 offset, or hash fails retrieval; there is no stale-match skipping/refill.
-Artifact and evidence text can duplicate each other in top-k results. No
-metadata filters, keyword/graph fusion, reranker, or relevance threshold are
-implemented. The separate estimated conversation budget does not change the
-exact 512-token BGE query/input limit.
+Artifact and evidence text can duplicate each other in raw vector results.
+Retrieval removes identical copies within each artifact. The CLI can also
+include verified graph passages. Metadata filters, keyword retrieval,
+reranking and relevance thresholds remain pending. The separate estimated
+conversation budget does not change the exact 512-token BGE query/input limit.
 
 ### BGE adapter checkpoint (2026-11-09)
 
@@ -374,8 +377,8 @@ delivery intent. The D01-D11 core described above is implemented; partial
 operational decisions remain explicitly deferred.
 
 1. Verify the [graph-grounded answer](ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
-   locally. Combine linked and vector evidence, remove duplicates and confirm
-   the answer cites the verified PR #903 passage.
+   through FastAPI and Streamlit. The live Gemini check already confirmed the
+   PR #903 citation using combined retrieval.
 2. Package the application and pinned BGE model/tokenizer artifacts during
    image build.
 3. Repeat the investigation through Compose. Verify offline model loading,
@@ -431,6 +434,7 @@ Recheck mutable provider capabilities and terms before implementing adapters.
 
 | Date | Change | Reason |
 | --- | --- | --- |
+| 2026-12-27 | Recorded exact-text deduplication and separate candidate and passage limits. | The combined five passages included PR #903 once, and Gemini cited it for the CI timeout. |
 | 2026-12-26 | Placed graph-grounded retrieval and passage deduplication before packaging. Clarified the limits of hash verification. | Duplicate PAY-1901 passages consumed two of five slots. The release requires a cited source missed by vector search. |
 | 2026-12-20 | Reconciled BGE chunking, Qdrant storage/identities, shared PostgreSQL hydration, CLI commands, settings, and recorded fixture verification with the code; marked operational cache/workflow/retry/cleanup/reporting decisions deferred and packaging pending | Repository-wide audit found current statuses still described the 2026-11-09 pre-indexing checkpoint. Preserve historical milestones while distinguishing implemented behavior from later designs. |
 | 2026-11-09 | Kept section extraction private to the chunker and prioritized a working chunk-to-search path before cache/workflow complexity | User requested clean modular implementation without unnecessary intermediate layers or test scaffolding |

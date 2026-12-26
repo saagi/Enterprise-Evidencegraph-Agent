@@ -7,9 +7,9 @@ Last reviewed: 2026-12-27
 Build a simple, understandable, deployed Jira/GitHub investigation flow
 before expanding scenarios or hardening individual subsystems.
 
-The local fixture-to-chat flow works with semantic search. Before Docker
-packaging, demonstrate that Neo4j traversal finds linked evidence that the
-LLM uses and cites in an answer. See the [milestone checklist](PROGRESS.md#next-milestone).
+Live Gemini answers cited linked evidence in two fixture investigations.
+Before Docker packaging, connect that path to FastAPI and Streamlit and
+verify it in chat. See the [milestone checklist](PROGRESS.md#next-milestone).
 
 Follow [AGENTS.md](../AGENTS.md), including the user's file-by-file approval
 workflow unless explicitly waived for the active task. Keep implementation
@@ -27,6 +27,7 @@ discussion. The [standalone question lookup](GRAPH_PERSISTENCE.md#question-looku
 resolves Jira keys and scoped PRs and verifies one-hop links against PostgreSQL.
 The [CLI comparison](../README.md#compare-vector-and-graph-retrieval) uses
 `--graph` to include passages from those links in the final selection.
+Add `--answer` to generate a cited answer with directed relationship context.
 The answer endpoint does not use graph traversal, hybrid retrieval, or LangGraph.
 
 The user verified the local API, dark interface, multi-turn follow-ups, and
@@ -48,7 +49,7 @@ production readiness or broad retrieval/answer quality.
 | app/storage/qdrant.py | Collection compatibility checks and deterministic vector upserts containing canonical references and hashes |
 | app/retrieval.py | Deterministic question lookup, linked source recovery, vector verification, deduplication and bounded passage selection |
 | app/models/gateway.py, factory.py, openai_gateway.py, gemini_gateway.py | Provider-independent structured generation with explicit OpenAI/Gemini selection and connection cleanup |
-| app/answering.py | Generate answers from verified passages and resolve source labels into application-owned citations |
+| app/answering.py | Group verified links by source, type and target, send associated passage labels to the model and resolve citations to source text |
 | app/conversation.py | Bounded conversation context and standalone-question resolution or clarification |
 | app/api.py | POST /ask and GET /health; shared startup resources and sanitized errors |
 | app/ui.py | Temporary Streamlit chat, New chat, readable answers, and expandable grouped evidence |
@@ -108,6 +109,8 @@ active embedding path.
   New chat clears it; there is no durable conversation store or saved-session UI.
 - Citation labels are local to each answer. Returned citations include source,
   title, canonical IDs, path, offsets, and verified passage text.
+- Graph-assisted prompts include each directed link once. Full relationship
+  provenance stays in retrieval results. The citation schema is unchanged.
 - Unknown references and supported answers without sources are rejected.
   These checks do not prove semantic support for every generated claim.
 - Empty retrieval skips answer generation; a contextual request may already
@@ -171,8 +174,10 @@ is read from the UI process environment.
 On 2026-12-27, standalone questions about all 11 sample entities recovered
 all 17 directed links from both endpoints. Combined retrieval surfaced
 PR #903's CI timeout once within five results. The same vector-only search
-missed it. All 211 tests passed. Targeted Mypy reported six existing errors
-in the PostgreSQL and Qdrant storage modules.
+missed it. [Live Gemini verification](PROGRESS.md#2026-12-27-step-5-verified-with-live-gemini-answers)
+confirmed the PR #903 and PR #906 citations. All 211 tests passed.
+Ruff and Mypy passed on `app/answering.py`. Earlier retrieval checks
+reported six existing Mypy errors in the PostgreSQL and Qdrant storage modules.
 
 The [2026-12-26 audit](PROGRESS.md#verification-on-2026-12-26) verified all
 49 indexed passages against PostgreSQL. FastAPI used live retrieval and a
@@ -188,10 +193,10 @@ reported 19 errors in existing test helpers and persistence code.
 
 ## Remaining Work and Limits
 
-1. Verify the [PAY-1901 investigation](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario).
-   Supply verified combined passages and relationship context to the LLM.
-   Confirm the citation through FastAPI and Streamlit. Test missing links and retain
-   PAY-1842 and PR #829 as the regression case.
+1. Connect `POST /ask` to graph lookup after follow-up resolution. Verify the
+   [PAY-1901 investigation](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
+   through FastAPI and Streamlit. Check missing links, the rejected workaround
+   for REP-3102 and a PAY-1842 follow-up about PR #829.
 2. Once verified locally, package the API, Streamlit, scripts, fixtures, and
    pinned BGE artifacts for Docker.
 3. Repeat the investigation through Compose with PostgreSQL, Neo4j, and Qdrant

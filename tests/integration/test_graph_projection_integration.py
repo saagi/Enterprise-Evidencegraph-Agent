@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app import retrieval
+from app.answering import generate_answer
 from app.config import get_settings
 from app.domain.entity_registry import create_default_entity_registry
 from app.domain.models import (
@@ -419,6 +421,14 @@ def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
     baseline = search()
     assert [p["text"] for p in baseline] == ["Duplicate payments", "Still open"]
     assert store.search.call_args.kwargs["limit"] == 4
+    gateway = MagicMock()
+    gateway.generate_structured.return_value = SimpleNamespace(
+        answer="Still open.", insufficient_evidence=False, citation_labels=["P2"]
+    )
+    generate_answer(question, baseline, gateway)
+    prompt = json.loads(gateway.generate_structured.call_args.kwargs["user_prompt"])
+    assert "relationships" not in prompt
+
     for include_pr in (True, False):
         store.search.return_value = [top, top, comment] + ([low] if include_pr else [])
         combined = search(question_graph=graph)
@@ -428,6 +438,24 @@ def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
         assert body[linked["start_offset"]:linked["end_offset"]] == linked["text"]
         assert linked["relationships"] == [reference.model_dump(mode="json")]
         assert linked["score"] == (0.4 if include_pr else None)
+
+        gateway.generate_structured.return_value = SimpleNamespace(
+            answer="CI times out waiting for a webhook.",
+            insufficient_evidence=False,
+            citation_labels=["P2"],
+        )
+        answer = generate_answer(question, combined, gateway)
+        prompt = json.loads(gateway.generate_structured.call_args.kwargs["user_prompt"])
+        assert [p["text"] for p in prompt["passages"]].count(body) == 1
+        assert prompt["relationships"] == [{
+            "source_entity_id": pr.id,
+            "relationship_type": "references",
+            "target_entity_id": ticket.id,
+            "passage_labels": ["P1", "P2"],
+        }]
+        (citation,) = answer.citations
+        assert citation.artifact_id == pr_artifact.id
+        assert citation.text == body[citation.start_offset:citation.end_offset]
 
     assert len(search(question_graph=graph, limit=1)) == 1
     search(limit=6)

@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import Field, ValidationError
 
-from app.domain.models import DomainModel, Source
+from app.domain.models import DomainModel, Relationship, Source
 from app.models.gateway import LLMGateway
 
 
@@ -89,6 +89,7 @@ def generate_answer(
 
     references: dict[str, Citation] = {}
     context = []
+    links: dict[tuple[str, str, str], list[str]] = {}
     for index, passage in enumerate(passages, start=1):
         label = f"P{index}"
         try:
@@ -117,12 +118,44 @@ def generate_answer(
         references[label] = reference
         context.append(reference.model_dump(mode="json"))
 
+        for raw_link in passage.get("relationships", []):
+            link = Relationship.model_validate(raw_link)
+            key = (
+                link.source_entity_id,
+                link.relationship_type.value,
+                link.target_entity_id,
+            )
+            labels_for_link = links.setdefault(key, [])
+            if label not in labels_for_link:
+                labels_for_link.append(label)
+
+    payload: dict[str, Any] = {
+        "question": question,
+        "passages": context,
+    }
+    system_prompt = _SYSTEM_PROMPT
+    if links:
+        payload["relationships"] = [
+            {
+                "source_entity_id": source,
+                "relationship_type": kind,
+                "target_entity_id": target,
+                "passage_labels": passage_labels,
+            }
+            for (source, kind, target), passage_labels in links.items()
+        ]
+        system_prompt += """
+
+Use relationships to locate connected evidence.
+REFERENCES and MENTIONS establish explicit references only.
+DISCUSSED_IN does not establish implementation.
+IMPLEMENTED_BY does not establish production deployment.
+Support conclusions with passage text and cite passage labels only.
+"""
+
     draft = gateway.generate_structured(
-        system_prompt=_SYSTEM_PROMPT,
-        user_prompt=json.dumps({
-            "question": question,
-            "passages": context,
-        }),
+        system_prompt=system_prompt,
+        user_prompt=json.dumps(payload),
         output_model=_AnswerDraft,
     )
 

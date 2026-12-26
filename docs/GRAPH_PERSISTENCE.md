@@ -106,9 +106,11 @@ PR number lacks repository context, as described under [PR resolution](#pr-resol
 of the intermittent CI timeout once. With only five vector candidates,
 the graph still recovered that passage from PostgreSQL.
 
-**Pending.** Verify that
-the [answer generator](design/ANSWER_GENERATION.md#graph-grounded-answers)
-receives and cites evidence that vector search missed.
+**Verified with Gemini.** The [answer generator](design/ANSWER_GENERATION.md#relationship-context-for-answers)
+sent three distinct links for PAY-1901. The model cited PR #903 for the
+timeout. It also cited PR #906 when explaining the rejected REP-3102
+workaround. [FastAPI and Streamlit verification](PROGRESS.md#next-milestone)
+remains pending.
 
 ## Start the project graph service
 
@@ -270,6 +272,8 @@ cases; with credentials configured, connection or authentication failures fail.
 
 ## Change history
 
+- 2026-12-27 — Verified that directed links reach answer generation once
+  and that Gemini cites the supporting passages for both fixture questions.
 - 2026-12-27 — Verified combined passage selection and recovery of source
   text outside the vector candidates. Changed PR bodies invalidate stale links.
 - 2026-12-27 — Verified standalone question lookup and directed traversal

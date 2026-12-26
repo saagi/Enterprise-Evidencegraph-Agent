@@ -12,10 +12,10 @@ remains authoritative for actual behavior.
 | Graph persistence and recovery | [Graph persistence](../GRAPH_PERSISTENCE.md) | Four deterministic rules, PostgreSQL persistence, Neo4j replay and one-hop traversal verified on all 17 fixture links. |
 | Answers, API, interface, and conversation | [Answer generation](ANSWER_GENERATION.md) | OpenAI/Gemini gateways, FastAPI, dark Streamlit chat, bounded conversation context, and source references implemented; local fixture flow verified. Broader groundedness evaluation remains pending. |
 
-The current answer endpoint uses semantic retrieval and PostgreSQL verification.
-[Combined CLI retrieval](../../README.md#compare-vector-and-graph-retrieval)
-uses verified one-hop links to recover missing source passages. Before Docker packaging,
-the agent must use linked evidence in a cited answer. See the
+The [graph-assisted answer path](../../README.md#generate-a-graph-assisted-answer)
+passed live Gemini checks for PAY-1901 and REP-3102. The current answer
+endpoint uses semantic retrieval and PostgreSQL verification. Before Docker
+packaging, verify the combined path through FastAPI and Streamlit. See the
 [answer design](ANSWER_GENERATION.md#graph-grounded-answers) and
 [deployment checks](../DEPLOYMENT_PLAN.md#before-application-packaging).
 BM25, reranking, and LangGraph orchestration remain later work.
