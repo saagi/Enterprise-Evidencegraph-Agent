@@ -7,7 +7,8 @@ projection. PostgreSQL and Neo4j do not share an atomic transaction.
 
 Graph persistence, replay, and one-hop traversal are implemented. The CLI
 supports [combined retrieval](../README.md#compare-vector-and-graph-retrieval)
-with `--graph`. FastAPI and Streamlit continue to use vector retrieval.
+with `--graph`. FastAPI enables the same lookup for Streamlit and other
+clients when `NEO4J_PASSWORD` is set.
 
 `python -m scripts.ingest_fixtures` loads Jira tickets before GitHub PRs.
 It commits each artifact with its entities, events, evidence and explicit
@@ -109,8 +110,8 @@ the graph still recovered that passage from PostgreSQL.
 **Verified with Gemini.** The [answer generator](design/ANSWER_GENERATION.md#relationship-context-for-answers)
 sent three distinct links for PAY-1901. The model cited PR #903 for the
 timeout. It also cited PR #906 when explaining the rejected REP-3102
-workaround. [FastAPI and Streamlit verification](PROGRESS.md#next-milestone)
-remains pending.
+workaround. The user completed [browser verification](PROGRESS.md#2026-12-27-step-7-completed-in-streamlit)
+with Gemini in local Streamlit chat. Repeat these checks after packaging.
 
 ## Start the project graph service
 
@@ -272,6 +273,8 @@ cases; with credentials configured, connection or authentication failures fail.
 
 ## Change history
 
+- 2026-12-27 — Connected the existing one-hop lookup to FastAPI for direct
+  questions and resolved follow-ups. Graph replay remains an explicit command.
 - 2026-12-27 — Verified that directed links reach answer generation once
   and that Gemini cites the supporting passages for both fixture questions.
 - 2026-12-27 — Verified combined passage selection and recovery of source

@@ -3,6 +3,80 @@
 The newest entry is the current resume point. Earlier entries preserve the
 implementation status and verification results observed on their dates.
 
+## 2026-12-27 Step 7 completed in Streamlit
+
+The user confirmed that all eight manual browser scenarios passed with
+Gemini on the local fixture stack. This completes the [seven integration
+steps](#evidence-graph-integration).
+
+- Greetings and unrelated requests received brief replies without sources.
+- The PAY-1901 investigation covered both the worker rollout and the CI
+  timeout in [PR #903](../tests/fixtures/github/PR-903.json). The user
+  checked the expandable evidence and follow-ups after an acknowledgement.
+- The remaining scenarios covered the rejected REP-3102 workaround,
+  merge versus deployment for PAY-1842, the ORD-2204 rollback and an
+  unknown ticket (PAY-999999).
+
+This result comes from the user's browser session. The [219 automated
+tests and separate Streamlit AppTest check](#2026-12-27-intent-routing-and-chat-evidence)
+are recorded independently below.
+
+## Next milestone
+
+### Resume here
+
+Follow the [Docker packaging sequence](DEPLOYMENT_PLAN.md#implementation-sequence)
+starting at item 3. Build the application image with the scripts, fixtures,
+Streamlit configuration and pinned BGE model and tokenizer. Verify offline
+model loading, then run FastAPI and Streamlit with the three stores in
+Compose and repeat the [browser checks](#acceptance-criteria).
+
+## 2026-12-27 Intent routing and chat evidence
+
+The [classifier](../app/conversation.py) now handles new questions and
+follow-ups in one call. [FastAPI](../app/api.py) retrieves evidence only
+for investigations. A greeting such as “Hi” previously surfaced unrelated
+tickets. A message classified as a greeting now gets a conversational reply
+without retrieval, citations or a warning.
+
+[Streamlit](../app/ui.py) keeps casual exchanges visible while excluding
+them from follow-up context. Cited answers have one collapsed control
+counting distinct sources. The [answer prompt](../app/answering.py) asks
+for concise conclusions that retain material blockers and uncertainty.
+
+**Verification** — All 219 tests passed after the obsolete resolver was
+removed. The [routing tests](../tests/integration/test_graph_projection_integration.py)
+cover five non-investigation intents and a classification failure. Ruff
+passed on the changed Python files. Targeted Mypy checks still report
+19 existing errors across storage, persistence and older test code.
+
+A separate Streamlit AppTest check sent “Hi”, a PAY-1901 question,
+“Thanks” and a follow-up through FastAPI using BGE, Qdrant, Neo4j and
+PostgreSQL. Both investigations included PR #903. The social turns skipped
+retrieval. Simulated model responses exercised the routing and display
+logic. The [Step 7 browser session](#2026-12-27-step-7-completed-in-streamlit)
+covered live classification and answer quality.
+
+## 2026-12-27: Step 6 connected graph retrieval to chat
+
+[`POST /ask`](../app/api.py) uses the standalone question for both one-hop
+lookup and semantic search. Set `NEO4J_PASSWORD` and replay the graph before
+starting the API. Streamlit already sends questions and context to this
+endpoint and displays the returned citations.
+
+All 213 tests passed. The [API regression cases](../tests/integration/test_graph_projection_integration.py)
+use real PostgreSQL and Neo4j with simulated vector search, embeddings and
+generation. Both direct questions and follow-ups recovered a linked PR
+when the vector search returned no results.
+
+A separate local HTTP check used Streamlit's request helper, FastAPI, BGE,
+Qdrant, PostgreSQL and Neo4j. A simulated model cited all five passages so
+their text and offsets could be checked against the fixtures. PAY-1901
+included PRs #902 and #903 with the CI timeout once. REP-3102 included
+PR #906 and a PAY-1842 follow-up included PR #829. Missing links preserved
+semantic search. A simulated graph outage returned a sanitized 503.
+The subsequent Step 7 check covered live answers and browser rendering.
+
 ## 2026-12-27: Step 5 verified with live Gemini answers
 
 The [answer generator](../app/answering.py) now sends each directed relationship
@@ -22,30 +96,32 @@ All 211 tests passed. The [integration test](../tests/integration/test_graph_pro
 uses a simulated model response to check the prompt and citation mapping.
 The two live Gemini checks ran separately. Neither exercised FastAPI or Streamlit.
 
-### Next milestone
+## Evidence graph integration
 
 - [x] Step 1. Resolve explicit Jira keys and repository-scoped PRs.
 - [x] Step 2. Verify directed one-hop Neo4j relationships against PostgreSQL.
 - [x] Step 3. Recover supporting passages from linked records.
 - [x] Step 4. Combine graph and vector results, verify sources and remove duplicate text.
 - [x] Step 5. Supply verified links and passages to the model and check live citations.
-- [ ] Step 6. Connect combined retrieval to FastAPI and Streamlit, including follow-ups.
-- [ ] Step 7. Verify the full investigation in the browser before Docker packaging.
-
-### Resume here
-
-The CLI supports [graph-assisted answers](../README.md#generate-a-graph-assisted-answer).
-The API and Streamlit still use semantic retrieval alone. Start Step 6 in
-[`app/api.py`](../app/api.py) by connecting the existing question lookup
-to the standalone question produced after conversation resolution.
+- [x] Step 6. Connect combined retrieval to FastAPI and Streamlit, including follow-ups.
+- [x] Step 7. Verify the full investigation in the browser with live Gemini.
 
 ### Acceptance criteria
 
-- At the same five-passage limit, verify that `POST /ask` identifies both
-  PAY-1901 blockers and cites PR #903 for the CI timeout. Expand the
-  citation in Streamlit and compare it with the source.
-- Verify the [remaining scenarios](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario),
-  including missing links, REP-3102's rejected workaround and a PAY-1842 follow-up.
+Repeat these checks after packaging with a fresh chat and a synchronized graph.
+
+- Send “Hi” and an unrelated question. Expect a greeting and a polite
+  redirect, each without a source panel or evidence warning.
+- Ask “Can we close the duplicate payment incident PAY-1901?” At the
+  five-passage limit, check for the pending worker rollout and the CI
+  timeout. Expand **View supporting evidence** and compare the timeout
+  passage with [PR #903](../tests/fixtures/github/PR-903.json).
+- Send “Thanks”, then “Why is regression testing blocked?” Confirm the
+  follow-up still refers to PAY-1901. Use **New chat** to clear the session.
+- Check REP-3102's rejected workaround, the PAY-1842 deployment follow-up,
+  the ORD-2204 rollback and an unknown ticket such as PAY-999999.
+- Separately check that a [missing link](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
+  leaves only verified semantic evidence available.
 
 ## 2026-12-27: Linked evidence and combined retrieval verified
 

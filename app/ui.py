@@ -35,35 +35,35 @@ def request_answer(
 
 
 def render_answer(answer: GroundedAnswer) -> None:
-    """Display an answer and grouped source passages as plain text."""
-    st.subheader("Answer")
-    if answer.insufficient_evidence:
+    """Display a conversational answer with optional supporting evidence."""
+    if answer.insufficient_evidence and answer.citations:
         st.warning("Evidence incomplete")
     st.text(answer.answer)
+
+    if not answer.citations:
+        return
 
     grouped: dict[str, list[Citation]] = {}
     for citation in answer.citations:
         grouped.setdefault(citation.artifact_id, []).append(citation)
 
-    st.subheader(f"Sources · {len(grouped)}")
-    if not grouped:
-        st.caption("No supporting source references were returned.")
-        return
+    with st.expander(
+        f"View supporting evidence ({len(grouped)})",
+        expanded=False,
+    ):
+        for citations in grouped.values():
+            first = citations[0]
+            source_name = {"jira": "Jira", "github": "GitHub"}.get(
+                first.source.value, first.source.value
+            )
+            with st.container(border=True):
+                st.caption(source_name)
+                st.text(first.title or "Untitled source")
 
-    for citations in grouped.values():
-        first = citations[0]
-        source_name = {"jira": "Jira", "github": "GitHub"}.get(
-            first.source.value, first.source.value
-        )
-        with st.container(border=True):
-            st.caption(source_name)
-            st.text(first.title or "Untitled source")
+                passages: dict[str, list[str]] = {}
+                for citation in citations:
+                    passages.setdefault(citation.text, []).append(citation.label)
 
-            passages: dict[str, list[str]] = {}
-            for citation in citations:
-                passages.setdefault(citation.text, []).append(citation.label)
-
-            with st.expander("View evidence"):
                 for index, (text, labels) in enumerate(passages.items()):
                     if index:
                         st.divider()
@@ -124,6 +124,7 @@ def main() -> None:
             )),
         )
         for previous_question, previous_answer in history
+        if previous_answer.citations or previous_answer.insufficient_evidence
     ]
     try:
         context = build_context(question, turns, max_tokens=max_tokens)
@@ -136,7 +137,7 @@ def main() -> None:
 
     with st.chat_message("assistant"):
         try:
-            with st.spinner("Finding evidence and preparing your answer…"):
+            with st.spinner("Thinking…"):
                 answer = request_answer(question, context)
             history.append((question, answer))
             render_answer(answer)

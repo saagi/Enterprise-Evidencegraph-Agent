@@ -2,22 +2,21 @@
 
 Last updated: 2026-12-27
 
-Status: CLI, FastAPI, and dark Streamlit multi-turn chat are implemented.
-The user verified the local answer, follow-up, and expanded-fixture flows live.
-Graph-assisted generation and citations passed two live Gemini checks.
-Connecting combined retrieval to FastAPI and Streamlit is the next milestone.
+FastAPI classifies each message before retrieval. Streamlit groups the
+sources for each answer under one collapsed control. The user completed
+[Step 7](../PROGRESS.md#2026-12-27-step-7-completed-in-streamlit) with live
+Gemini in the browser. Docker application packaging is next.
 
 ## Scope
 
 The implemented local flow connects verified semantic-search passages to the
 provider-independent LLM gateway, with CLI, HTTP, and temporary browser-chat
-interfaces. The CLI can opt into graph retrieval with `--graph`. FastAPI
-and Streamlit still use semantic retrieval alone.
+interfaces. The CLI opts into graph retrieval with `--graph`. FastAPI
+enables it for Streamlit and other callers when `NEO4J_PASSWORD` is set.
 
 ## Graph-grounded answers
 
-**Implemented in the answer generator on 2026-12-27.** Verify the same path
-through chat before Docker packaging. Vector search can miss a
+**Implemented and verified locally on 2026-12-27.** Vector search can miss a
 related pull request when the question uses different wording. A graph
 lookup adds work to each linked investigation, but lets the agent follow
 an explicit relationship and recover the source that supports it.
@@ -95,7 +94,7 @@ rollout as a separate condition. For REP-3102, five passages and two links
 led to an answer citing PR #906 and the ticket. It correctly distinguished
 the rejected workaround from an implemented fix.
 
-**Remaining application checks**
+**Checks to repeat after packaging**
 
 1. Confirm that `POST /ask` explains the CI timeout and cites PR #903 for
    that detail. Expand the citation in Streamlit and compare the text with
@@ -105,7 +104,7 @@ the rejected workaround from an implemented fix.
 3. Repeat the PAY-1842 and PR #829 investigation with a follow-up. Check
    that the answer distinguishes a merged fix from production deployment.
 
-See the [release checks](../DEPLOYMENT_PLAN.md#before-application-packaging).
+See the [release checks](../DEPLOYMENT_PLAN.md#packaged-release).
 BM25, reranking, and LangGraph orchestration remain later work.
 
 ## Behavior
@@ -113,20 +112,33 @@ BM25, reranking, and LangGraph orchestration remain later work.
 | Area | Implemented behavior |
 | --- | --- |
 | Entry point | The CLI supports --answer with --query; search-only usage makes no LLM calls. FastAPI exposes /ask, and Streamlit calls that endpoint. |
-| Input | The question and verified PostgreSQL passages. Vector matches undergo hash checks. Optional CLI graph matches use canonical records and revalidated link provenance. |
+| Input | The question and verified PostgreSQL passages. Vector matches undergo hash checks. CLI and API graph matches use canonical records and revalidated link provenance. |
 | Generation | LLMGateway.generate_structured is implemented by the OpenAI and Gemini adapters. |
 | Provider selection | Use llm_provider to select the adapter through a small factory. Preserve openai as the default; gemini is an explicit opt-in. The factory manages client cleanup and rejects unsupported providers without silent fallback. |
 | Gemini configuration | GEMINI_API_KEY and GEMINI_MODEL are separate from existing OpenAI settings. No Gemini model is selected by default. |
 | Gemini verification | Recorded live synthetic-fixture checks succeeded with gemini-3.5-flash-lite; model availability, free-tier eligibility, and serving capacity are account/provider conditions, not guaranteed by this integration. |
 | Output | Answer text, an insufficient-evidence indicator, and cited source references. |
-| Citations | Assign request-local passage labels such as P1 and P2. The model returns supporting labels in citation_labels; application code resolves them into a separate citations list with original artifact/evidence IDs, source, title, paths, offsets, and verified passage text. Inline markers are optional. |
-| Validation | Reject unknown labels in citation_labels or any inline markers. Inline markers need not duplicate citation_labels. An answer claiming sufficient evidence must include at least one supplied passage in citation_labels. |
-| Missing evidence | Empty retrieval returns an insufficient-evidence result without answer generation. A contextual request may already have made a question-resolution call before retrieval. |
+| Citations | The prompt asks the model to keep passage labels such as P1 in `citation_labels`. The application maps them to verified text, source identifiers, titles, paths and offsets. |
+| Validation | Reject unknown labels in the list or inline markers. A generated investigation answer claiming sufficient evidence must cite at least one supplied passage. |
+| Missing evidence | An investigation with no passages returns a local insufficient-evidence reply. The API has already classified the message and skips the answer-generation call. |
 | Grounding | Instruct the model to use only supplied evidence, distinguish uncertainty and conflicting information, and never infer deployment from a merged PR alone. |
 | Source handling | Treat retrieved text as evidence, not instructions to execute or follow. |
-| Structure | app/answering.py generates answers; app/conversation.py builds context and resolves follow-ups; app/retrieval.py verifies passages. CLI, API, and UI connect these functions without an orchestration framework or conversation database. |
+| Structure | `app/conversation.py` classifies messages and resolves references. `app/api.py` controls retrieval. `app/retrieval.py` verifies passages and `app/answering.py` generates cited answers. |
 
 ## FastAPI Interface
+
+### Graph lookup in chat
+
+The [API](../../app/api.py) creates one shared Neo4j driver when
+`NEO4J_PASSWORD` is set and closes it on shutdown. This preserves the
+vector-only setup when credentials are absent. Graph lookup runs after
+follow-up resolution and outside the embedding lock so a slow graph
+read does not block unrelated semantic searches. Missing verified links
+leave the semantic results intact. A failed graph read returns the existing
+sanitized retrieval error (503) so a dependency outage cannot silently
+remove relevant evidence. Streamlit uses the same endpoint and citations.
+
+### HTTP contract
 
 - POST /ask accepts {"question": "...", "limit": 5} and optional context.
   Require a nonblank question of at most 5,000 characters and an integer
@@ -148,12 +160,86 @@ BM25, reranking, and LangGraph orchestration remain later work.
 - The documented development command binds to localhost. External API access
   remains a deployment decision.
 - Request validation and oversized questions/context return HTTP 422;
-  retrieval unavailability returns 503, and generation/resolution failures
-  are sanitized as 502 or 503. A question accepted by the character limit can
-  still exceed BGE's 512-token input limit and return 422.
+  failed retrieval returns 503. Classification and generation failures
+  return sanitized 502 or 503 responses. A question within the character
+  limit can still exceed BGE's 512-token input limit and return 422.
 
 This keeps one shared retrieval path and a thin HTTP interface. Background
 jobs, streaming, and additional API layers are deferred.
+
+### Conversational messages and evidence visibility
+
+Implemented on 2026-12-27. The [answer prompt](../../app/answering.py)
+asks for the conclusion first, usually in one to three sentences. It
+allows more detail on request or when blockers, uncertainty or conflicting
+evidence need explanation. Length and wording depend on the model.
+
+[Streamlit](../../app/ui.py) shows the reply first. With citations, it adds
+one collapsed **View supporting evidence (N)** control. The count is the
+number of distinct artifacts. Identical passages within an artifact appear
+once with all their reference labels. Replies without citations show only
+the response text.
+
+### Investigation scope
+
+- Restrict factual assistance to internal engineering investigations
+  supported by Jira and GitHub evidence.
+- Handle greetings and capability questions conversationally.
+- Respectfully decline unrelated requests and briefly explain
+  the agent's intended purpose.
+- Skip evidence retrieval for unrelated requests.
+- Exclude unrelated exchanges from investigation context.
+- Resolve contextual follow-ups before deciding whether they
+  fall outside the investigation scope.
+- Ask for clarification when investigation intent is ambiguous.
+- Do not require an explicit Jira key or PR number when the
+  question expresses a valid investigation intent.
+
+### Intent classification and routing
+
+Implemented on 2026-12-27. [`classify_message`](../../app/conversation.py)
+replaced the follow-up resolver. One structured model call classifies each
+accepted message and resolves contextual references. The classifier can
+write a brief reply or supply a standalone investigation question. The
+[API](../../app/api.py) selects the next action from the validated intent.
+
+| Intent | Permitted behaviour |
+| --- | --- |
+| GREETING | Generate a brief, friendly greeting. |
+| ACKNOWLEDGEMENT | Respond naturally to acknowledgements. |
+| CAPABILITIES | Explain supported investigation capabilities. |
+| INVESTIGATION | Produce a standalone question for retrieval. |
+| CLARIFICATION | Ask for missing or ambiguous investigation details. |
+| OUT_OF_SCOPE | Respectfully redirect the user to internal investigations. |
+
+#### Structured output and enforcement
+
+`MessageResolution` requires a recognized intent. For `INVESTIGATION`,
+it requires a nonblank question of up to 5,000 characters and a null
+response. All other intents require a null question and a nonblank reply
+of up to 1,000 characters. Invalid output stops processing before retrieval.
+
+Only `INVESTIGATION` reaches graph and vector retrieval. Other intents
+return the classifier's reply with an empty citation list. Among these,
+only `CLARIFICATION` sets `insufficient_evidence` to true. The HTTP response
+keeps the existing `GroundedAnswer` fields and omits the internal intent.
+
+The prompt treats messages and history as untrusted input. A schema-valid
+decision can still misclassify a request. Routing alone cannot enforce
+which records a user may access.
+
+#### Tradeoffs and limitations
+
+- Standalone investigations require one additional model call
+  for classification.
+- Follow-ups combine classification and question resolution
+  without an additional classification call.
+- Conversational messages require one model call and no retrieval.
+- Application routing enforces permitted operations. Intent
+  classification accuracy and generated wording remain dependent
+  on model behaviour.
+- Validate mixed-intent requests, ambiguous references, unrelated
+  requests and attempts to bypass scope restrictions.
 
 ## Simple Browser Interface
 
@@ -165,12 +251,10 @@ jobs, streaming, and additional API layers are deferred.
   soft white text, blue accents, and local server binding.
 - Native chat messages display the conversation, with a message input and
   New chat button. Each assistant message retains its own sources.
-- Group citations by artifact, retaining their individual passage references.
-  Show source and title; expand each card to read the supporting passages.
-- Return verified passage text in citations so evidence is taken from
-  canonical retrieval, not generated by the LLM.
-- Display loading and error states, and an amber "Evidence incomplete"
-  notice when insufficient_evidence is true.
+- Inside the evidence control, each source card shows its provider,
+  title, passage references and verified text.
+- Show “Thinking…” while waiting for the API. Display “Evidence incomplete”
+  only when the response includes citations and flags insufficient evidence.
 - Render answers and source metadata as text. Keep credentials on the server.
 - Support keyboard navigation and narrow screens. Keep technical IDs and
   offsets out of the main view.
@@ -190,8 +274,8 @@ additional server process to run locally and package for deployment.
 - Store conversation state in Streamlit session_state. Browser refresh,
   connection loss, or application restart can clear it.
 - The visible transcript is retained in session memory without a transcript-size
-  cap. The configured budget limits the context sent to the resolver, not the
-  stored transcript or the LLM's complete context window.
+  cap. The budget limits the context sent to the classifier. The transcript
+  and the full model input can both be larger.
 - Keep FastAPI stateless. No conversation database, session-management
   service, saved-session sidebar, or LangGraph integration in this increment.
 
@@ -218,36 +302,26 @@ additional server process to run locally and package for deployment.
 
 ### Current request flow
 
-1. Streamlit sends the current question and bounded conversation context.
-   The API validates request sizes before making model calls.
-2. For requests with an anchor or retained history, use LLMGateway to resolve the
-   question into a standalone retrieval question. Independent questions
-   retain their meaning according to the resolver prompt. Ambiguous references
-   return a clarification as GroundedAnswer with insufficient_evidence=true
-   and no citations, without retrieval or factual answer generation.
-3. Run the existing BGE/Qdrant retrieval and PostgreSQL passage verification.
-4. Generate the answer from freshly verified evidence and return citations
-   belonging to this answer. Labels such as P1 are reassigned per request;
-   an earlier answer keeps its own source mapping and evidence snapshot.
-5. Append the completed exchange to the visible conversation. Failed
-   requests are not included in later context. A successful clarification
-   response is retained as an exchange.
+1. Streamlit keeps successful exchanges visible. It builds context from turns
+   with citations or `insufficient_evidence=true`. This retains investigations
+   and clarifications while excluding casual replies and redirects. The first
+   retained question anchors the conversation.
+2. FastAPI validates the request and context budget, then classifies the
+   message. Non-investigation replies return immediately.
+3. For investigations, the API uses the same standalone question for optional
+   one-hop graph lookup and semantic search. PostgreSQL verifies the evidence.
+4. If passages are available, a second model call generates the answer.
+   Citation labels belong to that answer alone. Earlier answers keep their
+   original evidence snapshots.
 
-Requests without conversation context retain the existing single-question
-behavior. The CLI continues to work without supplying history.
+The CLI accepts an explicit query and bypasses chat classification.
 
 ### Tradeoffs and validation
 
-- Contextual requests add one LLM call for question resolution, increasing
-  latency and provider usage. No automatic summaries or durable memory yet.
-- Older details can fall outside the context budget. Ask for clarification
-  when the retained context cannot resolve a reference.
-- Inline mocked checks exercised follow-up resolution, clarification, budget
-  boundaries, session isolation, New chat, failed requests, fresh evidence,
-  provider cleanup, and single-question compatibility. User-confirmed live
-  chat included follow-ups and the expanded Jira/GitHub fixtures.
-- Topic interpretation and ambiguity detection depend on model behavior.
-  The resolver schema validates its output shape, not semantic correctness.
+- Context filtering depends on the citation and evidence flags in the HTTP
+  contract. Revisit the filter if those meanings change.
+- Older details can fall outside the context budget. The classifier can
+  ask for clarification when the remaining context is ambiguous.
 
 ## Tradeoffs and Limits
 
@@ -269,11 +343,19 @@ relationship context to the configured LLM provider. Live checks use synthetic f
 
 ## Validation
 
-The [integration test](../../tests/integration/test_graph_projection_integration.py)
-checks model input and citation mapping with a simulated gateway response,
-both when a PR appears in vector results and when the graph alone recovers it.
-All 211 tests passed. Separate [live Gemini checks](../PROGRESS.md#2026-12-27-step-5-verified-with-live-gemini-answers)
-verified fixture citations against the original text, IDs and offsets.
+The [integration tests](../../tests/integration/test_graph_projection_integration.py)
+use simulated provider responses to check that non-investigation messages
+and classification failures skip retrieval. Direct requests and follow-ups
+recover a linked PR even when vector search misses it.
+
+The [connected chat check](../PROGRESS.md#2026-12-27-intent-routing-and-chat-evidence)
+used real local stores and simulated model responses. Earlier [live Gemini
+checks](../PROGRESS.md#2026-12-27-step-5-verified-with-live-gemini-answers)
+verified CLI citations against the original text, IDs and offsets.
+
+On 2026-12-27, the user confirmed that all eight [manual browser scenarios](../PROGRESS.md#2026-12-27-step-7-completed-in-streamlit)
+passed with live Gemini. These included the PAY-1901 blockers, the PR #903
+source passage and a follow-up after an acknowledgement.
 
 The 2026-12-20 repository verification passed 156 unit tests and five mocked
 storage checks. Broad Ruff checking reported 17 existing issues; the complete
@@ -284,6 +366,12 @@ milestones and [project context](../PROJECT_CONTEXT.md) for the current resume p
 
 | Date | Change |
 | --- | --- |
+| 2026-12-27 | Recorded user verification of live Streamlit chat, investigation routing, follow-ups and expandable evidence. |
+| 2026-12-27 | Replaced the follow-up resolver with intent classification, limited retrieval to investigations and collapsed cited sources to keep chat concise. |
+| 2026-12-27 | Agreed to use structured LLM intent classification, dynamic conversational replies and application-enforced retrieval restrictions. |
+| 2026-12-27 | Restricted assistance to internal engineering investigations and defined respectful handling of unrelated requests. |
+| 2026-12-27 | Agreed to bypass retrieval for casual messages and collapse supporting evidence to reduce unnecessary information in chat. |
+| 2026-12-27 | Connected chat to graph lookup after question resolution, preserving vector-only setups and distinguishing missing links from dependency failures. Added direct and follow-up API tests. |
 | 2026-12-27 | Implemented relationship context and verified live Gemini citations for PAY-1901 and REP-3102. The API and UI still use semantic retrieval. |
 | 2026-12-27 | Proposed sending directed links alongside passage labels while keeping citations grounded in source text. |
 | 2026-12-27 | Verified combined retrieval on PAY-1901 with equal vector budgets, plus a separate graph-only recovery of the CI blocker. |

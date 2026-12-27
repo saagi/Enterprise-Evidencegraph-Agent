@@ -45,6 +45,15 @@ The agent brings these records together, investigates the question and provides 
 
 ## System architecture
 
+### Current local chat flow
+
+1. **Intent classification** — FastAPI classifies each message using the configured LLM and recent conversation context.
+2. The application routes the message to either a direct reply without retrieval or an investigation requiring evidence.
+3. For investigations, the API combines Qdrant semantic matches with optional one-hop Neo4j links. PostgreSQL verifies the links and source passages.
+4. With verified passages, a second model call drafts the answer. The API checks citation labels and Streamlit keeps supporting evidence collapsed until opened. With no passages, the API reports insufficient evidence without a second call.
+
+### Target V1 architecture
+
 The target architecture combines semantic search, keyword search, knowledge graphs and agentic orchestration to investigate engineering questions across enterprise systems.
 
 ### 01 — Offline pipeline | Knowledge preparation
@@ -73,12 +82,14 @@ flowchart TB
 
 ### 02 — Online pipeline | Agentic investigation
 
-#### A. Query understanding and hybrid retrieval
+#### A. Intent classification and hybrid retrieval
 
 ```mermaid
-flowchart LR
-    U(["Question"]) --> A["FastAPI<br/>Context"]
-    A --> L["LangGraph<br/>Orchestration"]
+flowchart TB
+    U(["User Message"]) --> A["FastAPI<br/>Context"]
+    A --> IC["Intent Classification"]
+    IC -->|Direct Reply| DR(["Chat Response"])
+    IC -->|Investigation| L["LangGraph<br/>Orchestration"]
     L --> Q["Qdrant<br/>Semantic Search"]
     L --> K["BM25<br/>Keyword Search"]
     L --> N["Neo4j<br/>Graph Traversal"]
@@ -89,9 +100,11 @@ flowchart LR
     classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef search fill:#ccfbf1,stroke:#0d9488,color:#134e4a
     classDef ai fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef result fill:#dcfce7,stroke:#16a34a,color:#14532d
     class U,A input
     class Q,K,N search
-    class L,F ai
+    class L,F,IC ai
+    class DR result
 ```
 
 | Retrieval strategy | Purpose |
@@ -152,19 +165,21 @@ Explore 14 interactive architecture diagrams covering system design, component-l
 - ✅ 17 deterministic relationships across the sample Jira tickets and PRs
 - ✅ PostgreSQL persistence and semantic retrieval
 - ✅ Evidence-grounded answers with citations
-- ✅ Multi-turn conversational interface
+- ✅ LLM-based intent classification and request routing
+- ✅ Graph-assisted FastAPI and Streamlit chat, including follow-ups
 - ✅ [Graph-assisted CLI answers](#generate-a-graph-assisted-answer) with verified one-hop Neo4j links and source citations
 - ✅ Interactive architecture explorer
 
-**Required before deployment**
+**Local verification complete**
 
-Connect combined retrieval to FastAPI and Streamlit. Verify that the chat
-answer explains the PAY-1901 CI timeout and cites PR #903.
-[Track Steps 6 and 7](docs/PROGRESS.md#next-milestone)
+All [seven integration steps](docs/PROGRESS.md#evidence-graph-integration)
+are complete. The local Streamlit checks with Gemini covered graph-assisted
+answers, follow-ups and expandable citations. The [next milestone](docs/PROGRESS.md#next-milestone)
+is to package the application and pinned BGE model for Docker Compose.
 
 **Subsequent milestones**
 
-- Application containerization and cloud deployment
+- Containerized verification and cloud deployment
 - Live Jira and GitHub integrations
 - BM25 keyword search, broader graph investigation and reranking
 - LangGraph-based investigation orchestration
@@ -206,12 +221,18 @@ GEMINI_MODEL=your-supported-model
 ```
 
 OpenAI is the default provider and uses `LLM_API_KEY` and `LLM_MODEL`.
+Set `NEO4J_PASSWORD` in `.env` before starting Neo4j. The API uses this
+setting to enable graph lookup in chat.
 
 ### Start storage
 
 ```bash
-docker compose up -d postgres qdrant
+docker compose up -d postgres qdrant neo4j
 ```
+
+For vector-only chat, leave `NEO4J_PASSWORD` empty, run
+`docker compose up -d postgres qdrant` and skip graph sync and the
+`--graph` examples below.
 
 Once PostgreSQL is ready, initialize the database schema:
 
@@ -248,9 +269,9 @@ Expect seven `REFERENCES`, seven `MENTIONS`, two `IMPLEMENTED_BY` and one
 REP-3102. Only merged PRs with an explicit fix or resolution qualify for
 `IMPLEMENTED_BY`. See the [extraction rules](docs/GRAPH_PERSISTENCE.md#fixture-relationship-extraction).
 
-To explore these links separately from chat, set `NEO4J_PASSWORD`,
-run `docker compose up -d neo4j`, wait for a healthy service, then run
-`python -m scripts.sync_graph`. The [graph verification query](docs/GRAPH_PERSISTENCE.md#initialize-and-replay)
+Once Neo4j is healthy, run `python -m scripts.sync_graph` to make the links
+available to chat and the CLI. Repeat after ingesting new relationships.
+The [graph verification query](docs/GRAPH_PERSISTENCE.md#initialize-and-replay)
 finds PRs #901, #902 and #903 from PAY-1901.
 
 ### Compare vector and graph retrieval
@@ -271,8 +292,10 @@ A `null` score means the passage came only from the graph.
 `VECTOR_CANDIDATE_LIMIT` controls the Qdrant search size (default 15).
 `FINAL_PASSAGE_LIMIT` controls how many distinct passages are returned
 (default 5). Set either in the environment or `.env`. CLI `--limit` and
-the API request's `limit` override the final count. The API and Streamlit
-still use vector search without graph traversal.
+the API request's `limit` override the final count. With Neo4j configured,
+the API looks up links using the standalone question after resolving
+follow-ups. If no links are verified, it uses semantic matches alone.
+If a graph read fails, the API returns HTTP 503.
 
 ### Generate a graph-assisted answer
 

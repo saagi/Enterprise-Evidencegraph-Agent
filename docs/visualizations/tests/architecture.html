@@ -83,7 +83,23 @@
           }
         });
       }
-      check(!views.retrieval.positions.graph, "Neo4j must stay separate from current search");
+      for (const key of ["application", "flow"]) {
+        const { edges } = views[key];
+        check(edges.some(([a, b]) => a === "api" && b === "classifier"),
+          key + " must classify incoming messages");
+        check(edges.some(([a, b]) => a === "classifier" && b === "retrieval"),
+          key + " must route investigations to retrieval");
+        check(edges.every(([a, b]) => b !== "retrieval" || a === "classifier"),
+          key + " must prevent bypassing classification");
+      }
+      check(views.application.edges.some(([a, b, , type]) =>
+        a === "classifier" && b === "api" && type === "return"),
+        "Direct replies must return to the API without retrieval");
+      check(views.retrieval.edges.some(([a, b]) => a === "qdrant" && b === "verify"),
+        "Semantic matches must pass through verification");
+      check(views.retrieval.edges.some(([a, b, , type]) =>
+        a === "graph" && b === "verify" && type === "optional"),
+        "Optional Neo4j links must pass through verification");
       check(views.future.planned, "Future view must be marked as proposed");
       check(views.storage.edges.some(([a, b, , type]) => b === "graph" && type === "optional"),
         "Graph projection must be optional");

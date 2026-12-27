@@ -320,7 +320,7 @@ with no supported text is an explicit indexing error.
 Queries retrieve original passage text from PostgreSQL. Any invalid ownership,
 offset, or hash fails retrieval; there is no stale-match skipping/refill.
 Artifact and evidence text can duplicate each other in raw vector results.
-Retrieval removes identical copies within each artifact. The CLI can also
+Retrieval removes identical copies within each artifact. The CLI and API can
 include verified graph passages. Metadata filters, keyword retrieval,
 reranking and relevance thresholds remain pending. The separate estimated
 conversation budget does not change the exact 512-token BGE query/input limit.
@@ -376,17 +376,17 @@ The earlier schema-first sequence is superseded by the working-flow-first
 delivery intent. The D01-D11 core described above is implemented; partial
 operational decisions remain explicitly deferred.
 
-1. Verify the [graph-grounded answer](ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
-   through FastAPI and Streamlit. The live Gemini check already confirmed the
-   PR #903 citation using combined retrieval.
-2. Package the application and pinned BGE model/tokenizer artifacts during
+The user completed [local browser verification](../PROGRESS.md#2026-12-27-step-7-completed-in-streamlit)
+through FastAPI and Streamlit with Gemini.
+
+1. Package the application and pinned BGE model/tokenizer artifacts during
    image build.
-3. Repeat the investigation through Compose. Verify offline model loading,
+2. Repeat the investigation through Compose. Verify offline model loading,
    service startup, persistent volumes and source traceability.
-4. Publish to ECR and deploy to the selected host only after explicit approval.
-5. Expand retrieval and groundedness evaluation, including top-k duplication,
+3. Publish to ECR and deploy to the selected host only after explicit approval.
+4. Expand retrieval and groundedness evaluation, including top-k duplication,
    incomplete multi-PR evidence, stale indexes, and query-token limits.
-6. Introduce reviewed chunk/cache/workflow schemas, incremental inference
+5. Introduce reviewed chunk/cache/workflow schemas, incremental inference
    reuse, safe cleanup, retry orchestration, and saved reports only when a
    concrete requirement justifies that later increment.
 

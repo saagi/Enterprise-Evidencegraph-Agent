@@ -2,21 +2,25 @@ import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, Lock
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 from dotenv import dotenv_values
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from app import retrieval
+from app import api, retrieval
 from app.answering import generate_answer
 from app.config import get_settings
+from app.conversation import MessageIntent, MessageResolution
 from app.domain.entity_registry import create_default_entity_registry
 from app.domain.models import (
     CanonicalArtifact,
@@ -38,6 +42,7 @@ from app.ingestion.connectors import JiraConnector, SourceRecord
 from app.ingestion.orchestrator import IngestionOrchestrator
 from app.ingestion.persistence import GraphProjectionError, PostgresPersistenceService
 from app.ingestion.processor import ArtifactProcessor, ProcessingResult
+from app.models.gemini_gateway import GeminiGatewayError
 from app.storage.graph_projection import PostgresGraphProjection
 from app.storage.neo4j import Neo4jDatabase
 from app.storage.neo4j_repositories import Neo4jEntityRepository, Neo4jGraphRepository
@@ -357,10 +362,16 @@ def test_question_traverses_only_current_canonical_links(postgres, projection, r
     assert result.relationships == []
 
 
-def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
-    postgres, projection, records, monkeypatch
-):
-    """A PR's blocker must reach the final results once, even outside the vector shortlist."""
+type LinkedTicket = tuple[str, CanonicalArtifact, CanonicalArtifact, Relationship]
+
+
+@pytest.fixture
+def linked_ticket(
+    postgres: PostgresDatabase,
+    projection: SimpleNamespace,
+    records: tuple[CanonicalArtifact, list[Entity], Relationship],
+) -> LinkedTicket:
+    """Store a ticket whose linked PR is the only source for the CI failure."""
     artifact, entities, fix = records
     ticket, pr = entities
     question = f"Can we close {ticket.source_id}?"
@@ -389,6 +400,19 @@ def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
             artifact_id=artifact.id, entities=entities, relationships=[reference]
         ),
     )
+    return question, artifact, pr_artifact, reference
+
+
+def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
+    postgres: PostgresDatabase,
+    projection: SimpleNamespace,
+    linked_ticket: LinkedTicket,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A PR's blocker must reach the final results once, even outside the vector shortlist."""
+    question, artifact, pr_artifact, reference = linked_ticket
+    body = pr_artifact.content["body"]
+    artifacts = PostgresArtifactRepository(postgres)
     graph = retrieval.retrieve_question_graph(
         question, entities=PostgresEntityRepository(postgres), graph=projection.graph,
         relationships=PostgresRelationshipRepository(postgres),
@@ -399,7 +423,9 @@ def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
     monkeypatch.setattr(get_settings(), "vector_candidate_limit", 4)
     monkeypatch.setattr(get_settings(), "final_passage_limit", 2)
 
-    def match(owner, path, section, text, score):
+    def match(
+        owner: CanonicalArtifact, path: str, section: str, text: str, score: float
+    ) -> dict[str, Any]:
         prefix = f"Source: {owner.source.value}\nTitle: {owner.title}\nSection: {section}\n\n"
         return {"score": score, "payload": {
             "artifact_id": owner.id, "source_path": path, "start_offset": 0,
@@ -412,10 +438,13 @@ def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
     low = match(pr_artifact, "/content/body", "Body", body, 0.4)
     store.search.return_value = [top, top, comment, low]
 
-    def search(**options):
+    def search(
+        *, question_graph: retrieval.QuestionGraph | None = None, limit: int | None = None
+    ) -> list[dict[str, Any]]:
         return retrieval.retrieve_passages(
             question, embedding=embedding, store=store, artifacts=artifacts,
-            evidence=PostgresEvidenceRepository(postgres), **options,
+            evidence=PostgresEvidenceRepository(postgres), question_graph=question_graph,
+            limit=limit,
         )
 
     baseline = search()
@@ -448,9 +477,9 @@ def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
         prompt = json.loads(gateway.generate_structured.call_args.kwargs["user_prompt"])
         assert [p["text"] for p in prompt["passages"]].count(body) == 1
         assert prompt["relationships"] == [{
-            "source_entity_id": pr.id,
+            "source_entity_id": reference.source_entity_id,
             "relationship_type": "references",
-            "target_entity_id": ticket.id,
+            "target_entity_id": reference.target_entity_id,
             "passage_labels": ["P1", "P2"],
         }]
         (citation,) = answer.citations
@@ -463,6 +492,155 @@ def test_linked_passage_survives_vector_duplicates_and_a_missing_vector(
     # A reingested body can invalidate an old upsert-only link in both stores.
     artifacts.upsert(pr_artifact.model_copy(update={"content": {"body": "Unrelated change"}}))
     assert search(question_graph=graph) == baseline
+
+
+@pytest.mark.parametrize("follow_up", [False, True], ids=["direct", "follow-up"])
+def test_ask_cites_linked_pr_missing_from_vector_results(
+    linked_ticket: LinkedTicket, monkeypatch: pytest.MonkeyPatch, follow_up: bool
+) -> None:
+    """The API must use the resolved ticket to recover evidence absent from vector search."""
+    question, ticket, pr, reference = linked_ticket
+    payload: dict[str, object] = {"question": question}
+    if follow_up:
+        payload = {
+            "question": "Can we close it?",
+            "context": {"original_question": f"What happened to {ticket.source_id}?"},
+        }
+    replies = [
+        MessageResolution(
+            intent=MessageIntent.INVESTIGATION,
+            question=question,
+            response=None,
+        ),
+        SimpleNamespace(
+            answer="CI times out waiting for a webhook.",
+            insufficient_evidence=False,
+            citation_labels=["P1"],
+        ),
+    ]
+    gateway = MagicMock()
+    gateway.generate_structured.side_effect = replies
+    embedding = MagicMock()
+    embedding.tokenizer.return_value = {"input_ids": [1, 2, 3]}
+    store = MagicMock()
+    store.search.return_value = []
+    monkeypatch.setattr(api, "create_llm_gateway", lambda settings: nullcontext(gateway))
+    monkeypatch.setattr(api, "BGEEmbeddingGateway", lambda revision: embedding)
+    monkeypatch.setattr(api, "QdrantVectorStore", lambda settings: store)
+
+    with TestClient(api.app) as client:
+        response = client.post("/ask", json=payload)
+
+    assert response.status_code == 200
+    (citation,) = response.json()["citations"]
+    assert citation["artifact_id"] == pr.id
+    assert citation["text"] == pr.content["body"]
+    embedding.embed_query.assert_called_once_with(question)
+    assert gateway.generate_structured.call_count == 2
+    classification = gateway.generate_structured.call_args_list[0]
+    assert classification.kwargs["output_model"] is MessageResolution
+    classification_input = json.loads(classification.kwargs["user_prompt"])
+    assert classification_input["question"] == payload["question"]
+    if follow_up:
+        assert classification_input["context"]["original_question"] == (
+            f"What happened to {ticket.source_id}?"
+        )
+    prompt = json.loads(gateway.generate_structured.call_args.kwargs["user_prompt"])
+    assert prompt["question"] == question
+    assert prompt["relationships"][0]["source_entity_id"] == reference.source_entity_id
+
+
+@pytest.mark.parametrize(
+    ("question", "intent", "reply"),
+    [
+        ("Hi", MessageIntent.GREETING, "Hello! How can I help?"),
+        ("Thanks!", MessageIntent.ACKNOWLEDGEMENT, "You're welcome!"),
+        (
+            "What can you do?",
+            MessageIntent.CAPABILITIES,
+            "I can investigate Jira issues and GitHub pull requests.",
+        ),
+        (
+            "What is the capital of France?",
+            MessageIntent.OUT_OF_SCOPE,
+            "I specialize in internal engineering investigations.",
+        ),
+        (
+            "What happened to that one?",
+            MessageIntent.CLARIFICATION,
+            "Which issue are you referring to?",
+        ),
+    ],
+    ids=[
+        "greeting",
+        "acknowledgement",
+        "capabilities",
+        "out-of-scope",
+        "clarification",
+    ],
+)
+def test_ask_skips_retrieval_for_non_investigation_messages(
+    monkeypatch: pytest.MonkeyPatch,
+    question: str,
+    intent: MessageIntent,
+    reply: str,
+) -> None:
+    """Conversational requests must never retrieve or expose internal evidence."""
+    gateway = MagicMock()
+    gateway.generate_structured.return_value = MessageResolution(
+        intent=intent,
+        question=None,
+        response=reply,
+    )
+    graph_lookup = MagicMock()
+    passage_search = MagicMock()
+
+    monkeypatch.setattr(api, "create_llm_gateway", lambda settings: nullcontext(gateway))
+    monkeypatch.setattr(api, "retrieve_question_graph", graph_lookup)
+    monkeypatch.setattr(api, "retrieve_passages", passage_search)
+    monkeypatch.setattr(api, "BGEEmbeddingGateway", MagicMock())
+    monkeypatch.setattr(api, "QdrantVectorStore", MagicMock())
+
+    with TestClient(api.app) as client:
+        response = client.post("/ask", json={"question": question})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "answer": reply,
+        "insufficient_evidence": intent == MessageIntent.CLARIFICATION,
+        "citations": [],
+    }
+    gateway.generate_structured.assert_called_once()
+    graph_lookup.assert_not_called()
+    passage_search.assert_not_called()
+
+
+def test_invalid_classification_prevents_retrieval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject invalid classification output before accessing evidence."""
+    gateway = MagicMock()
+    gateway.generate_structured.side_effect = GeminiGatewayError(
+        "Invalid structured classification"
+    )
+    graph_lookup = MagicMock()
+    passage_search = MagicMock()
+
+    monkeypatch.setattr(api, "create_llm_gateway", lambda settings: nullcontext(gateway))
+    monkeypatch.setattr(api, "retrieve_question_graph", graph_lookup)
+    monkeypatch.setattr(api, "retrieve_passages", passage_search)
+    monkeypatch.setattr(api, "BGEEmbeddingGateway", MagicMock())
+    monkeypatch.setattr(api, "QdrantVectorStore", MagicMock())
+
+    with TestClient(api.app) as client:
+        response = client.post("/ask", json={"question": "Investigate PAY-1901"})
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "Message classification failed or returned an invalid result"
+    }
+    graph_lookup.assert_not_called()
+    passage_search.assert_not_called()
 
 
 def test_concurrent_replay_waits_and_projects_latest_committed_snapshot(

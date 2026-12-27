@@ -7,9 +7,9 @@ Last reviewed: 2026-12-27
 Build a simple, understandable, deployed Jira/GitHub investigation flow
 before expanding scenarios or hardening individual subsystems.
 
-Live Gemini answers cited linked evidence in two fixture investigations.
-Before Docker packaging, connect that path to FastAPI and Streamlit and
-verify it in chat. See the [milestone checklist](PROGRESS.md#next-milestone).
+The user completed [Step 7](PROGRESS.md#2026-12-27-step-7-completed-in-streamlit)
+with live Gemini in Streamlit. All seven local integration steps are complete.
+[Docker application packaging](PROGRESS.md#next-milestone) is next.
 
 Follow [AGENTS.md](../AGENTS.md), including the user's file-by-file approval
 workflow unless explicitly waived for the active task. Keep implementation
@@ -17,9 +17,14 @@ modular and reuse existing components.
 
 ## Current Working Flow
 
-Synthetic Jira/GitHub JSON → canonical ingestion → PostgreSQL →
-source-aware chunking → pinned BGE embeddings → Qdrant →
-PostgreSQL-verified passages → configured LLM → FastAPI → Streamlit chat.
+**Evidence preparation** — The loader ingests synthetic Jira and GitHub
+records into PostgreSQL. Separate commands build the Qdrant vector index
+and replay the Neo4j graph projection.
+
+**Chat** — Streamlit sends each message and bounded context to FastAPI.
+The [classifier](design/ANSWER_GENERATION.md#intent-classification-and-routing)
+resolves follow-ups and routes only investigations to retrieval. Other
+messages receive a short reply without searching the stores.
 
 The fixture loader stores 17 directed links in PostgreSQL. These include
 seven Jira references, seven PR mentions, two implementations and one
@@ -28,7 +33,9 @@ resolves Jira keys and scoped PRs and verifies one-hop links against PostgreSQL.
 The [CLI comparison](../README.md#compare-vector-and-graph-retrieval) uses
 `--graph` to include passages from those links in the final selection.
 Add `--answer` to generate a cited answer with directed relationship context.
-The answer endpoint does not use graph traversal, hybrid retrieval, or LangGraph.
+With `NEO4J_PASSWORD` set, investigations use the same lookup. Without
+credentials or verified links, investigations use semantic matches alone.
+Failed graph reads return HTTP 503. BM25 and LangGraph remain pending.
 
 The user verified the local API, dark interface, multi-turn follow-ups, and
 expanded sample-data investigations. These demonstrations do not establish
@@ -50,9 +57,9 @@ production readiness or broad retrieval/answer quality.
 | app/retrieval.py | Deterministic question lookup, linked source recovery, vector verification, deduplication and bounded passage selection |
 | app/models/gateway.py, factory.py, openai_gateway.py, gemini_gateway.py | Provider-independent structured generation with explicit OpenAI/Gemini selection and connection cleanup |
 | app/answering.py | Group verified links by source, type and target, send associated passage labels to the model and resolve citations to source text |
-| app/conversation.py | Bounded conversation context and standalone-question resolution or clarification |
-| app/api.py | POST /ask and GET /health; shared startup resources and sanitized errors |
-| app/ui.py | Temporary Streamlit chat, New chat, readable answers, and expandable grouped evidence |
+| app/conversation.py | Bounded context, six validated intents and standalone investigation questions |
+| app/api.py | Classify each accepted message, gate retrieval and return cited answers or conversational replies |
+| app/ui.py | Temporary transcript, filtered investigation context, New chat and one collapsed evidence control per cited answer |
 
 Historical Cohere/tokenizer adapters remain in app/models/. They are not the
 active embedding path.
@@ -96,13 +103,19 @@ active embedding path.
   with default 5, and optional conversation context.
 - BGE loads once per API process. Retrieval is serialized around the shared
   model. GET /health reports process liveness, not dependency readiness.
-- A history-bearing request first resolves references, then retrieves fresh
-  evidence and generates an answer. Ambiguity returns clarification without
-  retrieval. Previous answers are conversational context, not source evidence.
+- Each accepted message uses one structured model call to classify intent
+  and resolve references. Only `INVESTIGATION` triggers retrieval. A second
+  call generates an answer when verified passages are available.
+- Other intents cover greetings, acknowledgements, capabilities, requests
+  for clarification and unrelated questions. Invalid classifier output
+  stops processing before retrieval. A valid classification can still be
+  wrong, and the application has no per-user authorization checks.
 - CONVERSATION_CONTEXT_MAX_TOKENS defaults to 8,000 estimated tokens.
   Estimation is ceil(serialized JSON characters / 4), not exact tokenization.
-- The UI preserves the investigation anchor and sends the newest complete
-  exchanges that fit the budget. The API validates the received context size.
+- Streamlit builds context from exchanges with citations or an insufficient
+  evidence flag. This retains clarifications and excludes casual replies and
+  redirects. The first eligible question anchors the newest complete turns
+  that fit the budget. The API validates the received context size.
 - The budget excludes system instructions, fresh passages, and model output.
   It bounds sent context, not the full visible transcript in Streamlit memory.
 - Streamlit keeps one temporary conversation per browser session.
@@ -111,10 +124,11 @@ active embedding path.
   title, canonical IDs, path, offsets, and verified passage text.
 - Graph-assisted prompts include each directed link once. Full relationship
   provenance stays in retrieval results. The citation schema is unchanged.
-- Unknown references and supported answers without sources are rejected.
-  These checks do not prove semantic support for every generated claim.
-- Empty retrieval skips answer generation; a contextual request may already
-  have used the question resolver.
+- Generated investigation answers must cite valid labels when claiming
+  sufficient evidence. Label checks cannot prove that every claim is supported.
+- Streamlit groups citations by artifact under **View supporting evidence (N)**.
+  It hides the control when there are no citations. Only partially supported
+  answers with citations display the evidence warning.
 
 ## Fixture Loading and Commands
 
@@ -134,8 +148,9 @@ only three distinct texts and missed PR #903's CI timeout explanation.
 After configuring the environment and initializing the canonical schema:
 
 ```bash
-docker compose up -d postgres qdrant
+docker compose up -d postgres qdrant neo4j
 python -m scripts.ingest_fixtures
+python -m scripts.sync_graph
 python -m scripts.semantic_search --index-all
 python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
 ```
@@ -153,10 +168,9 @@ The loader commits Jira tickets before PRs, one artifact at a time.
 It applies [four deterministic rules](GRAPH_PERSISTENCE.md#fixture-relationship-extraction)
 without LLM calls and retries PRs with unresolved PR URLs once after loading
 all fixtures. Outside this loader, reingest a PR if its target arrives later.
-To inspect the links, start
-the [project Neo4j service](GRAPH_PERSISTENCE.md#start-the-project-graph-service)
-and run `python -m scripts.sync_graph`. Replay copies stored links and
-remains separate from ingestion and chat.
+Set `NEO4J_PASSWORD` before starting the [project Neo4j service](GRAPH_PERSISTENCE.md#start-the-project-graph-service).
+Wait for it to become healthy before running `python -m scripts.sync_graph`.
+Replay copies stored links and remains separate from ingestion and chat.
 
 Git Bash/Conda terminal workarounds used successfully in this workspace:
 
@@ -171,6 +185,19 @@ is read from the UI process environment.
 
 ## Verification Status
 
+On 2026-12-27, the user reported that all eight [manual browser scenarios](PROGRESS.md#2026-12-27-step-7-completed-in-streamlit)
+passed. The session covered conversational routing, follow-ups, expandable
+sources, the four fixture investigations and an unknown ticket. FastAPI
+and Streamlit ran on the host. The packaged application still needs testing.
+
+On 2026-12-27, the [intent routing and chat checks](PROGRESS.md#2026-12-27-intent-routing-and-chat-evidence)
+included 219 passing tests and a separate Streamlit AppTest run using live
+local stores and simulated model responses.
+
+On 2026-12-27, [Step 6](PROGRESS.md#2026-12-27-step-6-connected-graph-retrieval-to-chat)
+passed 213 tests. A separate HTTP check exercised the Streamlit request helper
+with live local stores, BGE and simulated LLM responses.
+
 On 2026-12-27, standalone questions about all 11 sample entities recovered
 all 17 directed links from both endpoints. Combined retrieval surfaced
 PR #903's CI timeout once within five results. The same vector-only search
@@ -182,8 +209,7 @@ reported six existing Mypy errors in the PostgreSQL and Qdrant storage modules.
 The [2026-12-26 audit](PROGRESS.md#verification-on-2026-12-26) verified all
 49 indexed passages against PostgreSQL. FastAPI used live retrieval and a
 mocked LLM. Earlier live provider and browser demonstrations remain recorded
-in the progress log. Dedicated regression tests for the full retrieval and
-chat path are still missing.
+in the progress log. Automated browser coverage remains pending.
 
 On 2026-12-26, after [deterministic relationship extraction](PROGRESS.md#deterministic-pr-references)
 was extended, all 208 tests passed, including live PostgreSQL and Neo4j cases.
@@ -193,19 +219,16 @@ reported 19 errors in existing test helpers and persistence code.
 
 ## Remaining Work and Limits
 
-1. Connect `POST /ask` to graph lookup after follow-up resolution. Verify the
-   [PAY-1901 investigation](design/ANSWER_GENERATION.md#pay-1901-acceptance-scenario)
-   through FastAPI and Streamlit. Check missing links, the rejected workaround
-   for REP-3102 and a PAY-1842 follow-up about PR #829.
-2. Once verified locally, package the API, Streamlit, scripts, fixtures, and
-   pinned BGE artifacts for Docker.
-3. Repeat the investigation through Compose with PostgreSQL, Neo4j, and Qdrant
-   using container service addresses, runtime secrets, and offline model loading.
-4. Proceed to ECR/cloud deployment only after the required explicit approval.
+1. [Package the application](DEPLOYMENT_PLAN.md#implementation-sequence) with
+   the API, Streamlit, scripts, fixtures and pinned BGE model and tokenizer.
+2. Verify offline model loading and repeat the [browser checks](PROGRESS.md#acceptance-criteria)
+   through Compose with PostgreSQL, Neo4j and Qdrant using container service
+   addresses and runtime secrets.
+3. Proceed to ECR/cloud deployment only after the required explicit approval.
    EC2 hosting, region, sizing, and API access controls remain open decisions.
-5. Add focused permanent regression coverage and broader groundedness/retrieval
+4. Add focused permanent regression coverage and broader groundedness/retrieval
    evaluation, including evidence-sufficiency reporting.
-6. Later add BM25 keyword search, broader graph investigation, reranking, LangGraph,
+5. Later add BM25 keyword search, broader graph investigation, reranking, LangGraph,
    live connectors, and operational hardening.
 
 Known limits include overlapping passages with different text,

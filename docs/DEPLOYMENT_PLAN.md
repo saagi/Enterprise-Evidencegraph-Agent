@@ -2,33 +2,27 @@
 
 Last updated: 2026-12-27
 
-Status: The local fixture-to-answer flow, FastAPI endpoint, and dark Streamlit
-multi-turn chat are implemented and user-verified. Graph-assisted answers
-passed live Gemini checks. The same flow must pass through FastAPI and
-Streamlit before application packaging.
-Image publication and cloud deployment remain pending.
+The user completed [Step 7](PROGRESS.md#2026-12-27-step-7-completed-in-streamlit)
+with live Gemini in Streamlit. The next milestone is to package the application
+and pinned BGE artifacts. Compose verification, image publication and cloud
+deployment remain pending.
 
 ## Objective
 
 Deploy one simple, understandable Jira/GitHub investigation flow before
 expanding functionality or operational complexity.
 
-The demonstrated local path is:
-
-Jira/GitHub fixtures → canonical processing → PostgreSQL persistence →
-chunking → BGE embeddings → Qdrant indexing → verified PostgreSQL passages →
-provider-generated answer → FastAPI → Streamlit chat.
-
-The CLI can generate cited answers using Neo4j and vector retrieval.
-The current `/ask` endpoint uses semantic retrieval alone. The first
-release must demonstrate the combined path in chat.
+The local flow ingests Jira and GitHub fixtures into PostgreSQL, indexes
+BGE embeddings in Qdrant and projects relationships into Neo4j. FastAPI
+classifies chat messages and combines semantic matches with linked evidence
+for investigations. Streamlit displays the answer and its verified sources.
 
 ## Decisions and Status
 
 | Decision | Status |
 | --- | --- |
 | FastAPI backend and separate Streamlit UI process | Implemented locally; container services pending |
-| Combine Neo4j and vector evidence for cited answers | Verified with Gemini. FastAPI and Streamlit integration remains a packaging prerequisite. |
+| Combine Neo4j and vector evidence for cited answers | Verified with Gemini in the CLI and confirmed by the user in local Streamlit chat. |
 | Package the application with Docker | Agreed direction; application image pending |
 | Bundle pinned BGE model/tokenizer artifacts during image build | Agreed; packaging pending |
 | Store the application image in Amazon ECR | Agreed direction; publication pending |
@@ -51,7 +45,7 @@ has been added, and no API/UI Compose services or bundled-model image are implem
 | Streamlit process; container pending | Temporary chat state, dark interface, and expandable evidence; calls FastAPI |
 | Bundled BGE-small; image packaging pending | CPU embeddings using the pinned model revision |
 | PostgreSQL container | Authoritative canonical data with persistent storage |
-| Neo4j container | Persistent graph projection used by CLI graph retrieval. API integration is pending. |
+| Neo4j container | Persistent graph projection used by the CLI and FastAPI for one-hop retrieval |
 | Qdrant container | Derived vector index with persistent storage |
 | Configured OpenAI or Gemini API | External question resolution and answer generation through LLMGateway |
 
@@ -72,9 +66,8 @@ access are not guaranteed by the deployment plan.
    the API and multi-turn UI. The recorded expanded run processed 11 artifacts
    (four Jira tickets and seven PRs), 37 events, and 27 evidence records, with
    49 indexed passages. Repeat ingestion left row counts unchanged.
-2. Complete the [graph-grounded answer milestone](PROGRESS.md#next-milestone)
-   locally. Verify the linked evidence and citations through FastAPI and
-   Streamlit using the [acceptance criteria](#acceptance-criteria) below.
+2. Completed locally. The user verified [graph-assisted chat](PROGRESS.md#2026-12-27-step-7-completed-in-streamlit),
+   follow-ups and expandable citations through FastAPI and Streamlit.
 3. Build the application image. Install dependencies from pyproject.toml,
    include the application, CLI scripts, fixtures, and Streamlit configuration,
    and bundle pinned BGE weights/tokenizer artifacts during build.
@@ -144,15 +137,16 @@ checks cover canonical data, graph relationships, and vector storage.
   included PR #903's CI timeout once. Vector-only selection omitted it.
 - Verified on 2026-12-27. [Live Gemini answers](PROGRESS.md#2026-12-27-step-5-verified-with-live-gemini-answers)
   cited PR #903 for the timeout and PR #906 for the rejected workaround.
-- Confirm that `POST /ask` cites that passage and Streamlit displays it.
-  Check that a missing link produces no unsupported relationship claim
-  and that existing semantic questions and follow-ups still work.
+- On 2026-12-27, the user confirmed that the [browser scenarios](PROGRESS.md#2026-12-27-step-7-completed-in-streamlit)
+  passed, including PAY-1901, its supporting evidence and follow-ups. A
+  separate [Step 6 check](PROGRESS.md#2026-12-27-step-6-connected-graph-retrieval-to-chat)
+  exercised semantic retrieval with missing links and a simulated model.
 
 ### Packaged release
 
 - Start the local stack using documented Compose commands.
-- Repeat the investigation above after fixture ingestion, graph
-  synchronization, and vector indexing.
+- Repeat the [browser scenarios](PROGRESS.md#acceptance-criteria) after
+  fixture ingestion, graph synchronization and vector indexing.
 - Ask follow-up questions through Streamlit and expand each answer's evidence.
   Verify New chat and session isolation using synthetic fixture data.
 - Confirm that /health is treated as process liveness only; verify actual
@@ -190,6 +184,8 @@ claimed as part of the first deployment.
 
 | Date | Change |
 | --- | --- |
+| 2026-12-27 | Recorded the user's successful local browser verification and moved the next milestone to Docker application packaging. |
+| 2026-12-27 | Verified combined retrieval through the Streamlit request helper and FastAPI with a simulated provider. Live browser verification remains required. |
 | 2026-12-27 | Verified model input and live citations. FastAPI and Streamlit checks remain required before packaging. |
 | 2026-12-27 | Verified the retrieval comparison. Model input, generated citations and Streamlit verification remain pending. |
 | 2026-12-26 | Verified fixture references through Neo4j replay. The model input, answer citation and Streamlit checks remain pending. |
